@@ -64,17 +64,15 @@ static const char *now_str(void)
 
 static void handle_tdk_apex_drdy(const struct device *dev, const struct sensor_trigger *trig)
 {
-	if (trig->type == SENSOR_TRIG_MOTION) {
-		int rc = sensor_sample_fetch_chan(dev, trig->chan);
+	int rc = sensor_sample_fetch_chan(dev, trig->chan);
 
-		if (rc < 0) {
-			printf("sample fetch failed: %d\n", rc);
-			printf("cancelling trigger due to failure: %d\n", rc);
-			(void)sensor_trigger_set(dev, trig, NULL);
-			return;
-		} else if (rc == 0) {
-			irq_from_device = 1;
-		}
+	if (rc < 0) {
+		printf("sample fetch failed: %d\n", rc);
+		printf("cancelling trigger due to failure: %d\n", rc);
+		(void)sensor_trigger_set(dev, trig, NULL);
+		return;
+	} else if (rc == 0) {
+		irq_from_device = 1;
 	}
 }
 
@@ -82,28 +80,43 @@ int main(void)
 {
 	const struct device *dev = get_tdk_apex_device();
 	struct sensor_value apex_mode;
+	enum sensor_trigger_type trig_type;
 
 	if (dev == NULL) {
 		return 0;
 	}
 
 	sensor_attr_get(dev, SENSOR_CHAN_APEX_MOTION, SENSOR_ATTR_CONFIGURATION, &apex_mode);
-	if (apex_mode.val1 == TDK_APEX_PEDOMETER) {
+	switch (apex_mode.val1) {
+	case TDK_APEX_PEDOMETER:
 		printf("Pedometer data sample.\n");
-	} else if (apex_mode.val1 == TDK_APEX_TILT) {
+		trig_type = (enum sensor_trigger_type)SENSOR_TRIG_TDK_APEX_STEP;
+		break;
+	case TDK_APEX_TILT:
 		printf("Tilt data sample.\n");
-	} else if (apex_mode.val1 == TDK_APEX_WOM) {
+		trig_type = SENSOR_TRIG_TILT;
+		break;
+	case TDK_APEX_WOM:
 		printf("WOM data sample.\n");
-	} else if (apex_mode.val1 == TDK_APEX_SMD) {
+		trig_type = SENSOR_TRIG_MOTION;
+		break;
+	case TDK_APEX_SMD:
 		printf("SMD data sample.\n");
-	} else if (apex_mode.val1 == TDK_APEX_TAP) {
+		trig_type = (enum sensor_trigger_type)SENSOR_TRIG_TDK_APEX_SMD;
+		break;
+	case TDK_APEX_TAP:
 		printf("TAP data sample.\n");
+		trig_type = SENSOR_TRIG_TAP;
+		break;
+	default:
+		printf("No APEX feature enabled.\n");
+		return 0;
 	}
 	apex_mode.val2 = 0;
 	sensor_attr_set(dev, SENSOR_CHAN_APEX_MOTION, SENSOR_ATTR_CONFIGURATION, &apex_mode);
 
 	data_trigger = (struct sensor_trigger){
-		.type = SENSOR_TRIG_MOTION,
+		.type = trig_type,
 		.chan = SENSOR_CHAN_APEX_MOTION,
 	};
 	if (sensor_trigger_set(dev, &data_trigger, handle_tdk_apex_drdy) < 0) {

@@ -8,6 +8,7 @@
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/sensor.h>
+#include <zephyr/drivers/sensor/tdk_apex.h>
 #include <zephyr/sys/util.h>
 #include "icm42x70.h"
 #include "icm42x70_trigger.h"
@@ -30,17 +31,76 @@ static void icm42x70_gpio_callback(const struct device *dev, struct gpio_callbac
 #endif
 }
 
+static bool icm42x70_is_apex_trigger(enum sensor_trigger_type type)
+{
+	if (!IS_ENABLED(CONFIG_TDK_APEX)) {
+		return false;
+	}
+
+	switch ((int)type) {
+	case SENSOR_TRIG_MOTION:
+	case SENSOR_TRIG_TILT:
+	case SENSOR_TRIG_TDK_APEX_SMD:
+	case SENSOR_TRIG_TDK_APEX_STEP:
+		return true;
+	default:
+		return false;
+	}
+}
+
+#ifdef CONFIG_TDK_APEX
+static bool icm42x70_apex_event_pending(enum sensor_trigger_type type, uint8_t int_status2,
+					uint8_t int_status3)
+{
+	switch ((int)type) {
+	case SENSOR_TRIG_MOTION:
+		return (int_status2 & (INT_STATUS2_WOM_X_INT_MASK | INT_STATUS2_WOM_Y_INT_MASK |
+				       INT_STATUS2_WOM_Z_INT_MASK)) != 0U;
+	case SENSOR_TRIG_TILT:
+		return (int_status3 & INT_STATUS3_TILT_DET_INT_MASK) != 0U;
+	case SENSOR_TRIG_TDK_APEX_SMD:
+		return (int_status2 & INT_STATUS2_SMD_INT_MASK) != 0U;
+	case SENSOR_TRIG_TDK_APEX_STEP:
+		return (int_status3 &
+			(INT_STATUS3_STEP_DET_INT_MASK | INT_STATUS3_STEP_CNT_OVF_INT_MASK)) != 0U;
+	default:
+		return false;
+	}
+}
+#endif
+
 static void icm42x70_thread_cb(const struct device *dev)
 {
 	struct icm42x70_data *data = dev->data;
 	const struct icm42x70_config *cfg = dev->config;
+	uint8_t int_status[3];
 
 	icm42x70_lock(dev);
 	gpio_pin_interrupt_configure_dt(&cfg->gpio_int, GPIO_INT_DISABLE);
 
-	if (data->data_ready_handler) {
+	if (inv_imu_read_reg(&data->driver, INT_STATUS, sizeof(int_status), int_status) == 0) {
+		data->int_status |= int_status[0];
+#ifdef CONFIG_TDK_APEX
+		data->int_status2 |= int_status[1];
+		data->int_status3 |= int_status[2];
+#endif
+	} else {
+		LOG_ERR("Failed to read interrupt status");
+	}
+
+	if ((data->data_ready_handler != NULL) &&
+	    ((data->int_status & (INT_STATUS_FIFO_THS_INT_MASK | INT_STATUS_FIFO_FULL_INT_MASK)) !=
+	     0U)) {
 		data->data_ready_handler(dev, data->data_ready_trigger);
 	}
+
+#ifdef CONFIG_TDK_APEX
+	if ((data->apex_handler != NULL) &&
+	    icm42x70_apex_event_pending(data->apex_trigger->type, data->int_status2,
+					data->int_status3)) {
+		data->apex_handler(dev, data->apex_trigger);
+	}
+#endif
 
 	gpio_pin_interrupt_configure_dt(&cfg->gpio_int, GPIO_INT_EDGE_TO_ACTIVE);
 	icm42x70_unlock(dev);
@@ -77,20 +137,22 @@ int icm42x70_trigger_set(const struct device *dev, const struct sensor_trigger *
 	struct icm42x70_data *data = dev->data;
 	const struct icm42x70_config *cfg = dev->config;
 
-	if (!handler) {
-		return -EINVAL;
-	}
-
-	if (trig->type != SENSOR_TRIG_DATA_READY &&
-	    !(IS_ENABLED(CONFIG_TDK_APEX) && trig->type == SENSOR_TRIG_MOTION)) {
+	if ((trig->type != SENSOR_TRIG_DATA_READY) && !icm42x70_is_apex_trigger(trig->type)) {
 		return -ENOTSUP;
 	}
 
 	icm42x70_lock(dev);
 	gpio_pin_interrupt_configure_dt(&cfg->gpio_int, GPIO_INT_DISABLE);
 
-	data->data_ready_handler = handler;
-	data->data_ready_trigger = trig;
+	if (trig->type == SENSOR_TRIG_DATA_READY) {
+		data->data_ready_handler = handler;
+		data->data_ready_trigger = trig;
+	} else {
+#ifdef CONFIG_TDK_APEX
+		data->apex_handler = handler;
+		data->apex_trigger = trig;
+#endif
+	}
 
 	icm42x70_unlock(dev);
 	gpio_pin_interrupt_configure_dt(&cfg->gpio_int, GPIO_INT_EDGE_TO_ACTIVE);

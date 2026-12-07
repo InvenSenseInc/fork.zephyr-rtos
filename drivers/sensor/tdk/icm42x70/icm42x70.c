@@ -617,6 +617,9 @@ static int icm42x70_fetch_from_fifo(const struct device *dev)
 		return status;
 	}
 
+	int_status |= data->int_status;
+	data->int_status = 0;
+
 	if ((int_status & INT_STATUS_FIFO_THS_INT_MASK) ||
 	    (int_status & INT_STATUS_FIFO_FULL_INT_MASK)) {
 		uint16_t packet_count;
