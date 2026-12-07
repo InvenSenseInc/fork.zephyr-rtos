@@ -64,46 +64,31 @@ static const char *now_str(void)
 
 static void handle_tdk_apex_drdy(const struct device *dev, const struct sensor_trigger *trig)
 {
-	if (trig->type == SENSOR_TRIG_MOTION) {
-		int rc = sensor_sample_fetch_chan(dev, trig->chan);
+	int rc = sensor_sample_fetch_chan(dev, trig->chan);
 
-		if (rc < 0) {
-			printf("sample fetch failed: %d\n", rc);
-			printf("cancelling trigger due to failure: %d\n", rc);
-			(void)sensor_trigger_set(dev, trig, NULL);
-			return;
-		} else if (rc == 0) {
-			irq_from_device = 1;
-		}
+	if (rc < 0) {
+		printf("sample fetch failed: %d\n", rc);
+		printf("cancelling trigger due to failure: %d\n", rc);
+		(void)sensor_trigger_set(dev, trig, NULL);
+		return;
+	} else if (rc == 0) {
+		irq_from_device = 1;
 	}
 }
 
 int main(void)
 {
 	const struct device *dev = get_tdk_apex_device();
-	struct sensor_value apex_mode;
+	enum sensor_trigger_type trig_type;
 
 	if (dev == NULL) {
 		return 0;
 	}
 
-	sensor_attr_get(dev, SENSOR_CHAN_APEX_MOTION, SENSOR_ATTR_CONFIGURATION, &apex_mode);
-	if (apex_mode.val1 == TDK_APEX_PEDOMETER) {
-		printf("Pedometer data sample.\n");
-	} else if (apex_mode.val1 == TDK_APEX_TILT) {
-		printf("Tilt data sample.\n");
-	} else if (apex_mode.val1 == TDK_APEX_WOM) {
-		printf("WOM data sample.\n");
-	} else if (apex_mode.val1 == TDK_APEX_SMD) {
-		printf("SMD data sample.\n");
-	} else if (apex_mode.val1 == TDK_APEX_TAP) {
-		printf("TAP data sample.\n");
-	}
-	apex_mode.val2 = 0;
-	sensor_attr_set(dev, SENSOR_CHAN_APEX_MOTION, SENSOR_ATTR_CONFIGURATION, &apex_mode);
+	trig_type = SENSOR_TRIG_TDK_APEX_STEP;
 
 	data_trigger = (struct sensor_trigger){
-		.type = SENSOR_TRIG_MOTION,
+		.type = trig_type,
 		.chan = SENSOR_CHAN_APEX_MOTION,
 	};
 	if (sensor_trigger_set(dev, &data_trigger, handle_tdk_apex_drdy) < 0) {
@@ -116,42 +101,50 @@ int main(void)
 	k_sleep(K_MSEC(1000));
 
 	while (1) {
-
 		if (irq_from_device) {
-			if (apex_mode.val1 == TDK_APEX_PEDOMETER) {
+			switch ((int)trig_type) {
+			case SENSOR_TRIG_TDK_APEX_STEP: {
 				struct sensor_value apex_pedometer[3];
 
 				sensor_channel_get(dev, SENSOR_CHAN_APEX_MOTION, apex_pedometer);
 
 				printf("[%s]: STEP_DET     count: %d steps  cadence: %.1f steps/s  "
-				       "activity: %s\n",
-				       now_str(), apex_pedometer[0].val1,
-				       sensor_value_to_double(&apex_pedometer[2]),
-				       apex_pedometer[1].val1 == 1   ? "Walk"
-				       : apex_pedometer[1].val1 == 2 ? "Run"
-								     : "Unknown");
-			} else if (apex_mode.val1 == TDK_APEX_TILT) {
+					   "activity: %s\n",
+					   now_str(), apex_pedometer[0].val1,
+					   sensor_value_to_double(&apex_pedometer[2]),
+					   apex_pedometer[1].val1 == 1   ? "Walk"
+					   : apex_pedometer[1].val1 == 2 ? "Run"
+									 : "Unknown");
+				break;
+			}
+			case SENSOR_TRIG_TILT: {
 				struct sensor_value apex_tilt;
 
 				sensor_channel_get(dev, SENSOR_CHAN_APEX_MOTION, &apex_tilt);
 
 				printf("[%s]: %s\n", now_str(),
-				       apex_tilt.val1 ? "TILT" : "Unknown trig");
-			} else if (apex_mode.val1 == TDK_APEX_WOM) {
+					   apex_tilt.val1 ? "TILT" : "Unknown trig");
+				break;
+			}
+			case SENSOR_TRIG_MOTION: {
 				struct sensor_value apex_wom[3];
 
 				sensor_channel_get(dev, SENSOR_CHAN_APEX_MOTION, apex_wom);
 
 				printf("[%s]: WOM x=%d y=%d z=%d\n", now_str(), apex_wom[0].val1,
-				       apex_wom[1].val1, apex_wom[2].val1);
-			} else if (apex_mode.val1 == TDK_APEX_SMD) {
+					   apex_wom[1].val1, apex_wom[2].val1);
+				break;
+			}
+			case SENSOR_TRIG_TDK_APEX_SMD: {
 				struct sensor_value apex_smd;
 
 				sensor_channel_get(dev, SENSOR_CHAN_APEX_MOTION, &apex_smd);
 
 				printf("[%s]: %s\n", now_str(),
-				       apex_smd.val1 ? "SMD" : "Unknown trig");
-			} else if (apex_mode.val1 == TDK_APEX_TAP) {
+					   apex_smd.val1 ? "SMD" : "Unknown trig");
+				break;
+			}
+			case SENSOR_TRIG_TAP: {
 				struct sensor_value apex_tap;
 
 				sensor_channel_get(dev, SENSOR_CHAN_APEX_MOTION, &apex_tap);
@@ -165,6 +158,10 @@ int main(void)
 				} else {
 					printf("[%s]: Unknown trig\n", now_str());
 				}
+				break;
+			}
+			default:
+				break;
 			}
 			irq_from_device = 0;
 		}

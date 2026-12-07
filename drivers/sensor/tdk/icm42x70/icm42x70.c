@@ -617,6 +617,9 @@ static int icm42x70_fetch_from_fifo(const struct device *dev)
 		return status;
 	}
 
+	int_status |= data->int_status;
+	data->int_status = 0;
+
 	if ((int_status & INT_STATUS_FIFO_THS_INT_MASK) ||
 	    (int_status & INT_STATUS_FIFO_FULL_INT_MASK)) {
 		uint16_t packet_count;
@@ -856,39 +859,7 @@ static int icm42x70_attr_set(const struct device *dev, enum sensor_channel chan,
 
 	icm42x70_lock(dev);
 
-	if ((enum sensor_channel_tdk_apex)chan == SENSOR_CHAN_APEX_MOTION) {
-		if (attr == SENSOR_ATTR_CONFIGURATION) {
-#ifdef CONFIG_TDK_APEX
-			if (val->val1 == TDK_APEX_PEDOMETER) {
-				res = icm42x70_apex_enable(&drv_data->driver);
-				if (res == 0) {
-					res = icm42x70_apex_enable_pedometer(dev,
-									     &drv_data->driver);
-				}
-			} else if (val->val1 == TDK_APEX_TILT) {
-				res = icm42x70_apex_enable(&drv_data->driver);
-				if (res == 0) {
-					res = icm42x70_apex_enable_tilt(&drv_data->driver);
-				}
-			} else if (val->val1 == TDK_APEX_SMD) {
-				res = icm42x70_apex_enable(&drv_data->driver);
-				if (res == 0) {
-					res = icm42x70_apex_enable_smd(&drv_data->driver);
-				}
-			} else if (val->val1 == TDK_APEX_WOM) {
-				res = icm42x70_apex_enable_wom(&drv_data->driver);
-			} else {
-				LOG_ERR("Not supported ATTR value");
-				res = -EINVAL;
-			}
-#else
-			res = -ENOTSUP;
-#endif
-		} else {
-			LOG_ERR("Not supported ATTR");
-			res = -EINVAL;
-		}
-	} else if (SENSOR_CHANNEL_IS_ACCEL(chan)) {
+	if (SENSOR_CHANNEL_IS_ACCEL(chan)) {
 		res = icm42x70_accel_config(drv_data, attr, val);
 #if CONFIG_USE_EMD_ICM42670
 	} else if ((SENSOR_CHANNEL_IS_GYRO(chan)) &&
