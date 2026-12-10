@@ -51,11 +51,17 @@ int icm42x70_apex_fetch_from_dmp(const struct device *dev)
 {
 	struct icm42x70_data *data = dev->data;
 	int rc = 0;
-	uint8_t int_status2, int_status3;
+	uint8_t int_status2 = 0;
+	uint8_t int_status3 = 0;
 
 	/* Read APEX interrupt status */
 	rc |= inv_imu_read_reg(&data->driver, INT_STATUS2, 1, &int_status2);
 	rc |= inv_imu_read_reg(&data->driver, INT_STATUS3, 1, &int_status3);
+
+	int_status2 |= data->int_status2;
+	int_status3 |= data->int_status3;
+	data->int_status2 = 0;
+	data->int_status3 = 0;
 
 	/* Test Pedometer interrupt */
 	if (int_status3 & (INT_STATUS3_STEP_DET_INT_MASK)) {

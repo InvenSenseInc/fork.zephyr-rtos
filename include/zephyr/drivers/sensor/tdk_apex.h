@@ -63,6 +63,21 @@ enum sensor_channel_tdk_apex {
 	SENSOR_CHAN_APEX_MOTION = SENSOR_CHAN_PRIV_START,
 };
 
+/**
+ * @brief Extended sensor trigger types for TDK MEMS APEX events
+ *
+ * APEX events covered by a generic trigger type use it instead:
+ * Tilt detection fires @ref SENSOR_TRIG_TILT and Wake on Motion fires
+ * @ref SENSOR_TRIG_MOTION. The event data is read from
+ * @ref SENSOR_CHAN_APEX_MOTION.
+ */
+enum sensor_trigger_type_tdk_apex {
+	/** Significant Motion Detector (SMD) event */
+	SENSOR_TRIG_TDK_APEX_SMD = SENSOR_TRIG_PRIV_START,
+	/** Pedometer step detection event */
+	SENSOR_TRIG_TDK_APEX_STEP,
+};
+
 /** @} */
 
 #endif /* ZEPHYR_INCLUDE_DRIVERS_SENSOR_TDK_APEX_H_ */
