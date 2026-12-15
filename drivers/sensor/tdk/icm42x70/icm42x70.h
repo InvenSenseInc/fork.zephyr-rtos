@@ -75,13 +75,20 @@ struct icm42x70_data {
 	uint8_t pedometer_activity;
 	uint8_t pedometer_cadence;
 	uint8_t apex_status;
+	uint8_t int_status2;
+	uint8_t int_status3;
 #endif
 
 #ifdef CONFIG_ICM42X70_TRIGGER
 	const struct device *dev;
 	struct gpio_callback gpio_cb;
+	uint8_t int_status;
 	sensor_trigger_handler_t data_ready_handler;
 	const struct sensor_trigger *data_ready_trigger;
+#ifdef CONFIG_TDK_APEX
+	sensor_trigger_handler_t apex_handler;
+	const struct sensor_trigger *apex_trigger;
+#endif
 	struct k_mutex mutex;
 #endif
 #ifdef CONFIG_ICM42X70_TRIGGER_OWN_THREAD
