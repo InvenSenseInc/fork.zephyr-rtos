@@ -168,12 +168,6 @@ static int icm506xx_sample_fetch(const struct device *dev, enum sensor_channel c
 	struct icm506xx_encoded_data *edata = &data->edata;
 	inv_imu_sensor_data_t imu_data;
 
-#ifdef CONFIG_TDK_APEX
-	if ((enum sensor_channel_tdk_apex)chan == SENSOR_CHAN_APEX_MOTION) {
-		err = icm506xx_apex_fetch_from_dmp(dev);
-		return err;
-	}
-#endif
 	if (chan != SENSOR_CHAN_ALL) {
 		return -ENOTSUP;
 	}
@@ -304,35 +298,7 @@ static int icm506xx_attr_set(const struct device *dev, enum sensor_channel chan,
 
 	__ASSERT_NO_MSG(val != NULL);
 
-	if ((enum sensor_channel_tdk_apex)chan == SENSOR_CHAN_APEX_MOTION) {
-		if (attr == SENSOR_ATTR_CONFIGURATION) {
-#if defined(CONFIG_TDK_APEX)
-			if (val->val1 == TDK_APEX_TILT) {
-				icm506xx_apex_enable(&drv_data->driver);
-				icm506xx_apex_enable_tilt(&drv_data->driver);
-			} else if (val->val1 == TDK_APEX_SMD) {
-				icm506xx_apex_enable(&drv_data->driver);
-				icm506xx_apex_enable_smd(&drv_data->driver);
-			} else if (val->val1 == TDK_APEX_WOM) {
-				LOG_ERR("Not supported ATTR");
-			} else if (val->val1 == TDK_APEX_TAP) {
-				icm506xx_apex_enable(&drv_data->driver);
-				icm506xx_apex_enable_tap(&drv_data->driver);
-			} else if (val->val1 == TDK_APEX_DISABLE) {
-				icm506xx_edmp_disable_pedometer(&drv_data->driver);
-				icm506xx_edmp_disable_tilt(&drv_data->driver);
-				icm506xx_edmp_disable_tap(&drv_data->driver);
-				icm506xx_edmp_disable(&drv_data->driver);
-				icm506xx_adv_disable_wom(&drv_data->driver);
-			} else {
-				LOG_ERR("Not supported ATTR value");
-			}
-#endif
-		} else {
-			LOG_ERR("Not supported ATTR");
-			return -EINVAL;
-		}
-	} else if (SENSOR_CHANNEL_IS_ACCEL(chan)) {
+	if (SENSOR_CHANNEL_IS_ACCEL(chan)) {
 		return icm506xx_accel_config(drv_data, attr, val);
 	} else if (SENSOR_CHANNEL_IS_GYRO(chan)) {
 		return icm506xx_gyro_config(drv_data, attr, val);
@@ -348,23 +314,12 @@ static int icm506xx_attr_set(const struct device *dev, enum sensor_channel chan,
 static int icm506xx_attr_get(const struct device *dev, enum sensor_channel chan,
 			     enum sensor_attribute attr, struct sensor_value *val)
 {
-	const struct icm506xx_config *cfg = dev->config;
-	int res = 0;
-
+	ARG_UNUSED(dev);
+	ARG_UNUSED(chan);
+	ARG_UNUSED(attr);
 	__ASSERT_NO_MSG(val != NULL);
-
-	switch (chan) {
-	case SENSOR_CHAN_APEX_MOTION:
-		if (attr == SENSOR_ATTR_CONFIGURATION) {
-			val->val1 = cfg->apex;
-		}
-		break;
-	default:
-		res = -EINVAL;
-		break;
-	}
-
-	return res;
+	
+	return -ENOTSUP;
 }
 
 static int icm506xx_channel_get(const struct device *dev, enum sensor_channel chan,
@@ -406,7 +361,6 @@ static int icm506xx_channel_get(const struct device *dev, enum sensor_channel ch
 		icm506xx_temp_c(data->edata.payload.temp, &val->val1, &val->val2);
 		break;
 	case SENSOR_CHAN_ACCEL_XYZ:
-		LOG_ERR("accel fs %d", data->edata.header.accel_fs);
 		icm506xx_accel_ms(data->edata.header.accel_fs, data->edata.payload.accel.x,
 				  false, &val[0].val1, &val[0].val2);
 		icm506xx_accel_ms(data->edata.header.accel_fs, data->edata.payload.accel.y,
@@ -422,22 +376,6 @@ static int icm506xx_channel_get(const struct device *dev, enum sensor_channel ch
 		icm506xx_gyro_rads(data->edata.header.gyro_fs, data->edata.payload.gyro.z,
 				   false, &val[2].val1, &val[2].val2);
 		break;
-#ifdef CONFIG_TDK_APEX
-	case SENSOR_CHAN_APEX_MOTION:
-		if (cfg->apex == TDK_APEX_WOM) {
-			val[0].val1 = (data->apex_status & ICM506XX_APEX_STATUS_MASK_WOM_X) ? 1 : 0;
-			val[1].val1 = (data->apex_status & ICM506XX_APEX_STATUS_MASK_WOM_Y) ? 1 : 0;
-			val[2].val1 = (data->apex_status & ICM506XX_APEX_STATUS_MASK_WOM_Z) ? 1 : 0;
-		} else if ((cfg->apex == TDK_APEX_TILT) ||
-					(cfg->apex == TDK_APEX_SMD) ||
-					(cfg->apex == TDK_APEX_TAP)) {
-			val[0].val1 = data->apex_status;
-		} else {
-			LOG_ERR("Unsupported apex feature");
-		}
-		break;
-#endif
-
 	default:
 		return -ENOTSUP;
 	}
@@ -583,13 +521,13 @@ static int icm506xx_init(const struct device *dev)
 
 #if CONFIG_SPI_RTIO
 	if (data->bus.rtio.type == ICM506XX_BUS_SPI && !spi_is_ready_iodev(data->bus.rtio.iodev)) {
-		LOG_ERR("Bus is not ready");
+		LOG_ERR("SPI Bus is not ready");
 		return -ENODEV;
 	}
 #endif
 #if CONFIG_I2C_RTIO
 	if (data->bus.rtio.type == ICM506XX_BUS_I2C && !i2c_is_ready_iodev(data->bus.rtio.iodev)) {
-		LOG_ERR("Bus is not ready");
+		LOG_ERR("I2C Bus is not ready");
 		return -ENODEV;
 	}
 #endif
@@ -620,8 +558,6 @@ static int icm506xx_init(const struct device *dev)
 		LOG_ERR("ID read failed: %d", err);
 		return err;
 	}
-
-	LOG_ERR("Read whoami %d bus : %d", read_val, data->bus.rtio.type);
 
 	/* Sensor Configuration */
 	err = icm506xx_set_accel_mode(&data->driver, cfg->settings.accel.pwr_mode);

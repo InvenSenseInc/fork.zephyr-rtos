@@ -118,6 +118,7 @@ config ICM506XX_STREAM
 			$(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),i3c) || \
 			$(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51607),i3c) || \
 			$(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51672),i3c)
+	select TDK_APEX
 	help
 	  Enable streaming of sensor data.
 

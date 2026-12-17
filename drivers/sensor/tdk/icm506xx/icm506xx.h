@@ -17,10 +17,11 @@
 #include <zephyr/drivers/i3c.h>
 
 #include "icm506xx_bus.h"
-#include <imu/inv_imu_driver.h>
+#include "imu/inv_imu_driver.h"
 
-#ifdef CONFIG_TDK_APEX
-#include <imu/inv_imu_edmp.h>
+#if defined(CONFIG_TDK_APEX)
+#include "imu/inv_imu_edmp.h"
+#include "imu/inv_imu_edmp_tap.h"
 #endif
 
 /* Address value has a read bit */
@@ -82,7 +83,7 @@ struct icm506xx_encoded_header {
 	uint64_t timestamp;
 	uint8_t accel_fs: 4;
 	uint8_t gyro_fs: 4;
-	uint8_t events: 3;
+	uint8_t events;
 	uint8_t channels: 7;
 	uint16_t fifo_count;
 };
@@ -91,7 +92,11 @@ typedef struct {
 	uint8_t int1_status_drdy: 1;
 	uint8_t int1_status_fifo_ths: 1;
 	uint8_t int1_status_fifo_full: 1;
-	uint8_t reserved: 5;
+	uint8_t apex_wom: 1;
+	uint8_t apex_tap: 1;
+	uint8_t apex_double_tap: 1;
+	uint8_t apex_tilt: 1;
+	uint8_t apex_freefall: 1;
 } encoded_events_t;
 
 struct icm506xx_encoded_data {
@@ -129,23 +134,40 @@ struct icm506xx_stream {
 			bool drdy: 1;
 			bool fifo_ths: 1;
 			bool fifo_full: 1;
+			bool wom: 1;
+			bool tap: 1;
+			bool double_tap: 1;
+			bool tilt: 1;
+			bool freefall: 1;
 		} enabled;
 		struct {
 			enum sensor_stream_data_opt drdy;
 			enum sensor_stream_data_opt fifo_ths;
 			enum sensor_stream_data_opt fifo_full;
+			enum sensor_stream_data_opt wom;
+			enum sensor_stream_data_opt tap;
+			enum sensor_stream_data_opt double_tap;
+			enum sensor_stream_data_opt tilt;
+			enum sensor_stream_data_opt freefall;
 		} opt;
-		bool drdy: 1;
-		bool fifo_ths: 1;
-		bool fifo_full: 1;
 	} settings;
 	struct {
 		uint64_t timestamp;
 		uint8_t int_status;
+#if defined(CONFIG_TDK_APEX)
+		edmp_apex_statusx_t apex_status;
+		uint8_t tap_num;
+		uint8_t apex_step;
+#endif
 		struct {
 			bool drdy: 1;
 			bool fifo_ths: 1;
 			bool fifo_full: 1;
+			bool wom: 1;
+			bool tap: 1;
+			bool double_tap: 1;
+			bool tilt: 1;
+			bool freefall: 1;
 		} events;
 	} data;
 };
@@ -195,30 +217,11 @@ void icm506xx_gyro_rads(uint8_t fs, int32_t in, bool high_res, int32_t *out_rads
 void icm506xx_temp_c(int32_t in, int32_t *out_c, uint32_t *out_uc);
 
 #ifdef CONFIG_TDK_APEX
-
-#define ICM506XX_APEX_STATUS_MASK_TILT       BIT(0)
-#define ICM506XX_APEX_STATUS_MASK_SMD        BIT(1)
-#define ICM506XX_APEX_STATUS_MASK_WOM_X      BIT(2)
-#define ICM506XX_APEX_STATUS_MASK_WOM_Y      BIT(3)
-#define ICM506XX_APEX_STATUS_MASK_WOM_Z      BIT(4)
-#define ICM506XX_APEX_STATUS_MASK_TAP        BIT(5)
-#define ICM506XX_APEX_STATUS_MASK_DOUBLE_TAP BIT(6)
-
-#define DEFAULT_WOM_THS_MG 52 >> 2
-
-int icm506xx_apex_enable(inv_imu_device_t *s);
-int icm506xx_apex_fetch_from_dmp(const struct device *dev);
-void icm506xx_apex_pedometer_cadence_convert(struct sensor_value *val, uint8_t raw_val,
-					     uint8_t dmp_odr_hz);
-int icm506xx_apex_enable_pedometer(const struct device *dev, inv_imu_device_t *s);
+int icm506xx_apex_disable(inv_imu_device_t *s);
 int icm506xx_apex_enable_tilt(inv_imu_device_t *s);
-int icm506xx_apex_enable_smd(inv_imu_device_t *s);
 int icm506xx_apex_enable_wom(inv_imu_device_t *s);
 int icm506xx_apex_enable_tap(inv_imu_device_t *s);
-int icm506xx_edmp_disable_pedometer(inv_imu_device_t *s);
-int icm506xx_edmp_disable_tilt(inv_imu_device_t *s);
-int icm506xx_edmp_disable_tap(inv_imu_device_t *s);
-int icm506xx_adv_disable_wom(inv_imu_device_t *s);
+int icm506xx_apex_enable_ff(inv_imu_device_t *s);
 #endif
 
 #endif /* ZEPHYR_DRIVERS_SENSOR_ICM506XX_H_ */

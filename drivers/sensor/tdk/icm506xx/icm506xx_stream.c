@@ -122,15 +122,86 @@ static void icm506xx_complete_handler(struct rtio *ctx, const struct rtio_sqe *s
 	int err;
 
 	if (result < 0) {
+#if defined(CONFIG_TDK_APEX)
+		data->stream.data.apex_step = 0;
+#endif
 		LOG_ERR("Data readout failed: %d", result);
 		icm506xx_stream_result(dev, result);
 		return;
 	}
 
+#if defined(CONFIG_TDK_APEX)
+	if (status.int1_status_apex_event && data->stream.data.apex_step == 0) {
+		struct rtio_sqe *apex_sqe, *cb_sqe;
+
+		data->stream.data.apex_step = 1;
+
+		icm506xx_prep_reg_read_rtio_async(&data->bus, EDMP_APEX_STATUS0 | REG_READ_BIT,
+						  (uint8_t *)&data->stream.data.apex_status, 2, &apex_sqe);
+		apex_sqe->flags |= RTIO_SQE_CHAINED;
+
+		cb_sqe = rtio_sqe_acquire(ctx);
+		rtio_sqe_prep_callback_no_cqe(cb_sqe, icm506xx_complete_handler, (void *)dev,
+					      data->stream.iodev_sqe);
+		rtio_submit(ctx, 0);
+		return;
+	}
+
+	if (status.int1_status_apex_event && data->stream.data.apex_step == 1 &&
+	    data->stream.data.apex_status.edmp_apex_status1.rsvd_apex_status) {
+		struct rtio_sqe *addr_sqe, *read_sqe, *cb_sqe;
+		static uint8_t tap_num_addr[2] = {
+			(EDMP_TAP_NUM & 0xFF00) >> 8,
+			EDMP_TAP_NUM & 0xFF
+		};
+
+		data->stream.data.apex_step = 2;
+
+		icm506xx_prep_reg_write_rtio_async(&data->bus, IREG_ADDR_15_8, tap_num_addr, 2, &addr_sqe);
+		addr_sqe->flags |= RTIO_SQE_CHAINED;
+
+		icm506xx_prep_reg_read_rtio_async(&data->bus, IREG_DATA | REG_READ_BIT,
+						  &data->stream.data.tap_num, 1, &read_sqe);
+		read_sqe->flags |= RTIO_SQE_CHAINED;
+
+		cb_sqe = rtio_sqe_acquire(ctx);
+		rtio_sqe_prep_callback_no_cqe(cb_sqe, icm506xx_complete_handler, (void *)dev,
+					      data->stream.iodev_sqe);
+		rtio_submit(ctx, 0);
+		return;
+	}
+	
+	data->stream.data.apex_step = 0;
+	memset(&data->stream.data.events, 0, sizeof(data->stream.data.events));
+#endif
 	data->stream.data.events.drdy = status.int1_status_drdy;
 	data->stream.data.events.fifo_ths = status.int1_status_fifo_ths;
 	data->stream.data.events.fifo_full = status.int1_status_fifo_full;
 
+#if defined(CONFIG_TDK_APEX)
+	if (status.int1_status_apex_event) {
+		edmp_apex_statusx_t *apex_st = &data->stream.data.apex_status;
+
+		data->stream.data.events.wom      = apex_st->edmp_apex_status1.wom_apex_status;
+		data->stream.data.events.tilt     = apex_st->edmp_apex_status1.tilt_apex_status;
+		data->stream.data.events.freefall = apex_st->edmp_apex_status0.ff_apex_status;
+
+		if (apex_st->edmp_apex_status1.rsvd_apex_status) {
+			if (data->stream.data.tap_num == INV_IMU_EDMP_TAP_SINGLE) {
+				data->stream.data.events.tap = 1;
+			} else if (data->stream.data.tap_num == INV_IMU_EDMP_TAP_DOUBLE) {
+				data->stream.data.events.double_tap = 1;
+			}
+		}
+
+		LOG_INF("APEX event - TAP:%d, TILT:%d, WOM:%d, FF:%d double_tap : %d",
+			data->stream.data.events.tap,
+			data->stream.data.events.tilt,
+			data->stream.data.events.wom,
+			data->stream.data.events.freefall,
+			data->stream.data.events.double_tap);
+	}
+#endif
 	struct icm506xx_encoded_data *buf;
 	uint32_t buf_len;
 
@@ -200,12 +271,17 @@ static void icm506xx_event_handler(const struct device *dev)
 	uint64_t cycles;
 	int err;
 
+#if defined(CONFIG_TDK_APEX)
+	data->stream.data.int_status = 0;
+	memset(&data->stream.data.apex_status, 0, sizeof(data->stream.data.apex_status));
+#endif
+
 	if (!data->stream.iodev_sqe ||
 	    rtio_iodev_sqe_is_canceled(data->stream.iodev_sqe)) {
 		LOG_WRN("Callback triggered with no streaming submission - Disabling interrupts");
 		(void)atomic_set(&data->stream.state, ICM506XX_STREAM_OFF);
 		(void)gpio_pin_interrupt_configure_dt(&cfg->int_gpio, GPIO_INT_DISABLE);
-		err = icm506xx_prep_reg_write_rtio_async(&data->bus, INT1_CONFIG0, &val, 1, NULL);
+		err = icm506xx_prep_reg_write_rtio_async(&data->bus, INT1_CONFIG1, &val, 1, NULL);
 		if (err < 0) {
 			LOG_ERR("Failed to prepare write to disable interrupts: %d", err);
 			rtio_sqe_drop_all(data->bus.rtio.ctx);
@@ -214,9 +290,10 @@ static void icm506xx_event_handler(const struct device *dev)
 		}
 		rtio_submit(data->bus.rtio.ctx, 0);
 
-		data->stream.settings.enabled.drdy = false;
-		data->stream.settings.enabled.fifo_ths = false;
-		data->stream.settings.enabled.fifo_full = false;
+		memset(&data->stream.settings, 0, sizeof(data->stream.settings));
+#if defined(CONFIG_TDK_APEX)
+		data->stream.data.apex_step = 0;
+#endif
 		return;
 	}
 
@@ -357,12 +434,20 @@ static void icm506xx_gpio_callback(const struct device *gpio_dev, struct gpio_ca
 static inline bool settings_changed(const struct icm506xx_stream *a,
 				    const struct icm506xx_stream *b)
 {
-	return a->settings.enabled.drdy != b->settings.enabled.drdy ||
-	       (a->settings.opt.drdy != b->settings.opt.drdy) ||
-	       (a->settings.enabled.fifo_ths != b->settings.enabled.fifo_ths) ||
-	       (a->settings.opt.fifo_ths != b->settings.opt.fifo_ths) ||
-	       (a->settings.enabled.fifo_full != b->settings.enabled.fifo_full) ||
-	       (a->settings.opt.fifo_full != b->settings.opt.fifo_full);
+	return 
+#ifdef CONFIG_TDK_APEX
+			(a->settings.opt.tap != b->settings.opt.tap) ||
+			(a->settings.opt.wom != b->settings.opt.wom) ||
+			(a->settings.opt.double_tap != b->settings.opt.double_tap) ||
+			(a->settings.opt.tilt != b->settings.opt.tilt) ||
+			(a->settings.opt.freefall != b->settings.opt.freefall) ||
+#endif
+			(a->settings.enabled.drdy != b->settings.enabled.drdy) ||
+			(a->settings.opt.drdy != b->settings.opt.drdy) ||
+			(a->settings.enabled.fifo_ths != b->settings.enabled.fifo_ths) ||
+			(a->settings.opt.fifo_ths != b->settings.opt.fifo_ths) ||
+			(a->settings.enabled.fifo_full != b->settings.enabled.fifo_full) ||
+			(a->settings.opt.fifo_full != b->settings.opt.fifo_full);
 }
 
 void icm506xx_stream_submit(const struct device *dev, struct rtio_iodev_sqe *iodev_sqe)
@@ -397,6 +482,28 @@ void icm506xx_stream_submit(const struct device *dev, struct rtio_iodev_sqe *iod
 			stream.settings.enabled.fifo_full = true;
 			stream.settings.opt.fifo_full = read_cfg->triggers[i].opt;
 			break;
+#ifdef CONFIG_TDK_APEX
+		case SENSOR_TRIG_MOTION:
+			stream.settings.enabled.wom = true;
+			stream.settings.opt.wom = read_cfg->triggers[i].opt;
+			break;
+		case SENSOR_TRIG_TAP:
+			stream.settings.enabled.tap = true;
+			stream.settings.opt.tap = read_cfg->triggers[i].opt;
+			break;
+		case SENSOR_TRIG_DOUBLE_TAP:
+			stream.settings.enabled.double_tap = true;
+			stream.settings.opt.double_tap = read_cfg->triggers[i].opt;
+			break;
+		case SENSOR_TRIG_TILT:
+			stream.settings.enabled.tilt = true;
+			stream.settings.opt.tilt = read_cfg->triggers[i].opt;
+			break;
+		case SENSOR_TRIG_FREEFALL:
+			stream.settings.enabled.freefall = true;
+			stream.settings.opt.freefall = read_cfg->triggers[i].opt;
+			break;
+#endif
 		default:
 			LOG_ERR("Unsupported trigger (%d)", read_cfg->triggers[i].trigger);
 			rtio_iodev_sqe_err(iodev_sqe, -ENOTSUP);
@@ -404,8 +511,8 @@ void icm506xx_stream_submit(const struct device *dev, struct rtio_iodev_sqe *iod
 		}
 	}
 
-	__ASSERT(stream.settings.enabled.drdy ^
-			 ((stream.settings.enabled.fifo_ths || stream.settings.enabled.fifo_full)),
+	__ASSERT(!(stream.settings.enabled.drdy &&
+		   (stream.settings.enabled.fifo_ths || stream.settings.enabled.fifo_full)),
 		 "DRDY should not be enabled alongside FIFO triggers");
 
 	__ASSERT(!stream.settings.enabled.fifo_ths ||
@@ -443,6 +550,20 @@ void icm506xx_stream_submit(const struct device *dev, struct rtio_iodev_sqe *iod
 		int1_cfg.int1_en_drdy	  = data->stream.settings.enabled.drdy;
 		int1_cfg.int1_en_fifo_ths  = data->stream.settings.enabled.fifo_ths;
 		int1_cfg.int1_en_fifo_full = data->stream.settings.enabled.fifo_full;
+
+#ifdef CONFIG_TDK_APEX
+		bool apex_enabled = data->stream.settings.enabled.wom ||
+							data->stream.settings.enabled.tap ||
+							data->stream.settings.enabled.double_tap ||
+							data->stream.settings.enabled.tilt ||
+							data->stream.settings.enabled.freefall;
+
+
+		if (apex_enabled) {
+			//int1_cfg.int1_en_fifo_ths = false;
+			int1_cfg.int1_en_apex_event = true;
+		}
+#endif
 		val = *(uint8_t *)&int1_cfg;
 
 		err = icm506xx_reg_write(&data->bus, INT1_CONFIG1, &val, 1);
@@ -451,6 +572,23 @@ void icm506xx_stream_submit(const struct device *dev, struct rtio_iodev_sqe *iod
 			icm506xx_stream_result(dev, err);
 			return;
 		}
+
+#ifdef CONFIG_TDK_APEX
+		icm506xx_apex_disable(&data->driver);
+
+		if (apex_enabled) {
+			if (data->stream.settings.enabled.tap || 
+				data->stream.settings.enabled.double_tap) {
+				icm506xx_apex_enable_tap(&data->driver);
+			} else if (data->stream.settings.enabled.wom) {
+				icm506xx_apex_enable_wom(&data->driver);
+			} else if (data->stream.settings.enabled.tilt) {
+				icm506xx_apex_enable_tilt(&data->driver);
+			} else if (data->stream.settings.enabled.freefall) {
+				icm506xx_apex_enable_ff(&data->driver);
+			}
+		}
+#endif
 
 		fsd_cfg0.fifo_mode  = FIFO_CONFIG0_FIFO_MODE_BYPASS;
 		val = *(uint8_t *)&fsd_cfg0;

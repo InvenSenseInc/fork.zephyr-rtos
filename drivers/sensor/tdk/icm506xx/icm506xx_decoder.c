@@ -569,6 +569,16 @@ static bool icm506xx_decoder_has_trigger(const uint8_t *buffer, enum sensor_trig
 			return ev_status.int1_status_fifo_ths;
 		case SENSOR_TRIG_FIFO_FULL:
 			return ev_status.int1_status_fifo_full;
+		case SENSOR_TRIG_MOTION:
+			return ev_status.apex_wom;
+		case SENSOR_TRIG_TAP:
+			return ev_status.apex_tap;
+		case SENSOR_TRIG_DOUBLE_TAP:
+			return ev_status.apex_double_tap;
+		case SENSOR_TRIG_TILT:
+			return ev_status.apex_tilt;
+		case SENSOR_TRIG_FREEFALL:
+			return ev_status.apex_freefall;
 	default:
 		break;
 	}
