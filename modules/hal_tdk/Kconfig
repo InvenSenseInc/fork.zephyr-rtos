@@ -90,4 +90,39 @@ config USE_EMD_ICM56686
 	imply TDK_HAL
 	depends on ZEPHYR_HAL_TDK_MODULE
 	depends on ICM566XX
+
+config USE_EMD_ICM50607
+	bool
+	default y
+	imply TDK_HAL
+	depends on ZEPHYR_HAL_TDK_MODULE
+	depends on ICM506XX
+
+config USE_EMD_ICM50608
+	bool
+	default y
+	imply TDK_HAL
+	depends on ZEPHYR_HAL_TDK_MODULE
+	depends on ICM506XX
+
+config USE_EMD_ICM50672
+	bool
+	default y
+	imply TDK_HAL
+	depends on ZEPHYR_HAL_TDK_MODULE
+	depends on ICM506XX
+
+config USE_EMD_ICM51607
+	bool
+	default y
+	imply TDK_HAL
+	depends on ZEPHYR_HAL_TDK_MODULE
+	depends on ICM506XX
+
+config USE_EMD_ICM51672
+	bool
+	default y
+	imply TDK_HAL
+	depends on ZEPHYR_HAL_TDK_MODULE
+	depends on ICM506XX
 endmenu
