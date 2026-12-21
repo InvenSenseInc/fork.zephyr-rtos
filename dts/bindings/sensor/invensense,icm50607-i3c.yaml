@@ -1,5 +1,5 @@
-# # Copyright (c) 2025 Croxel Inc.
-# # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 TDK Invensense
+# SPDX-License-Identifier: Apache-2.0
 
 description: |
     ICM50607 High-precision 6-axis motion tracking device

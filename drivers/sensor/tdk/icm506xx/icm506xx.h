@@ -1,10 +1,8 @@
 /*
- * Copyright (c) 2022 Intel Corporation
- * Copyright (c) 2025 Croxel Inc.
- * Copyright (c) 2025 CogniPilot Foundation
- *
- * SPDX-License-Identifier: Apache-2.0
- */
+* Copyright (c) 2026 TDK Invensense
+*
+* SPDX-License-Identifier: Apache-2.0
+*/
 
 #ifndef ZEPHYR_DRIVERS_SENSOR_ICM506XX_H_
 #define ZEPHYR_DRIVERS_SENSOR_ICM506XX_H_
@@ -46,13 +44,13 @@ struct icm506xx_encoded_payload {
 				int16_t z;
 			} gyro;
 			int16_t temp;
-		} __attribute__((__packed__));
+		} __packed;
 	};
 };
 
 struct icm506xx_encoded_fifo_payload {
 	union {
-		uint8_t buf[20];
+		uint8_t buf[16];
 		struct {
 			uint8_t header;
 			struct {
@@ -60,22 +58,14 @@ struct icm506xx_encoded_fifo_payload {
 				int16_t y;
 				int16_t z;
 			} accel;
+			int16_t temp;
 			struct {
 				int16_t x;
 				int16_t y;
 				int16_t z;
 			} gyro;
-			int16_t temp;
-			uint16_t timestamp;
-			struct {
-				uint8_t gyro_x: 4;
-				uint8_t accel_x: 4;
-				uint8_t gyro_y: 4;
-				uint8_t accel_y: 4;
-				uint8_t gyro_z: 4;
-				uint8_t accel_z: 4;
-			} lsb;
-		} __attribute__((__packed__));
+			uint8_t timestamp;
+		} __packed;
 	};
 };
 

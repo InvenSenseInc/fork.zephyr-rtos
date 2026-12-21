@@ -149,16 +149,16 @@ void icm506xx_gyro_rads(uint8_t fs, int32_t in, bool high_res, int32_t *out_rads
 
 void icm506xx_temp_c(int32_t in, int32_t *out_c, uint32_t *out_uc)
 {
-	int64_t sensitivity = 13248; /* value equivalent for x100 1c */
+	const int32_t sensitivity = 13248; /* value equivalent for x100 1c */
 
 	/* Offset by 25 degrees Celsius */
-	int64_t in100 = (in * 100) + (25 * sensitivity);
+	int32_t in100 = (in * 100) + (25 * sensitivity);
 
 	/* Whole celsius */
 	*out_c = in100 / sensitivity;
 
 	/* Micro celsius */
-	*out_uc = ((in100 - (*out_c) * sensitivity) * INT64_C(1000000)) / sensitivity;
+	*out_uc = ((in100 % sensitivity) * 15625) / 207;
 }
 
 static int icm506xx_sample_fetch(const struct device *dev, enum sensor_channel chan)
@@ -191,7 +191,6 @@ static pwr_mgmt0_accel_mode_t icm506xx_get_accel_mode(inv_imu_device_t *s)
 {
 	pwr_mgmt0_t pwr_mgmt0;
 
-	icm506xx_get_endianness(s);
 	icm506xx_read_reg(s, PWR_MGMT0, 1, (uint8_t *)&pwr_mgmt0);
 
 	return pwr_mgmt0.accel_mode;
@@ -201,10 +200,143 @@ static pwr_mgmt0_gyro_mode_t icm506xx_get_gyro_mode(inv_imu_device_t *s)
 {
 	pwr_mgmt0_t pwr_mgmt0;
 
-	icm506xx_get_endianness(s);
 	icm506xx_read_reg(s, PWR_MGMT0, 1, (uint8_t *)&pwr_mgmt0);
 
 	return pwr_mgmt0.gyro_mode;
+}
+
+static int icm506xx_hz_to_accel_odr(const struct sensor_value *val,
+				    accel_config0_accel_odr_t *odr)
+{
+	if (val->val1 < 0 || val->val2 < 0 || (val->val1 == 0 && val->val2 == 0)) {
+		return -EINVAL;
+	}
+
+	if (val->val1 == 0 && val->val2 <= 781200) {
+		*odr = ACCEL_CONFIG0_ACCEL_ODR_0_7812_HZ;
+	} else if (val->val1 < 1 || (val->val1 == 1 && val->val2 <= 562500)) {
+		*odr = ACCEL_CONFIG0_ACCEL_ODR_1_5625_HZ;
+	} else if (val->val1 < 3 || (val->val1 == 3 && val->val2 <= 125000)) {
+		*odr = ACCEL_CONFIG0_ACCEL_ODR_3_125_HZ;
+	} else if (val->val1 < 6 || (val->val1 == 6 && val->val2 <= 250000)) {
+		*odr = ACCEL_CONFIG0_ACCEL_ODR_6_25_HZ;
+	} else if (val->val1 < 12 || (val->val1 == 12 && val->val2 <= 500000)) {
+		*odr = ACCEL_CONFIG0_ACCEL_ODR_12_5_HZ;
+	} else if (val->val1 <= 25) {
+		*odr = ACCEL_CONFIG0_ACCEL_ODR_25_HZ;
+	} else if (val->val1 <= 50) {
+		*odr = ACCEL_CONFIG0_ACCEL_ODR_50_HZ;
+	} else if (val->val1 <= 100) {
+		*odr = ACCEL_CONFIG0_ACCEL_ODR_100_HZ;
+	} else if (val->val1 <= 200) {
+		*odr = ACCEL_CONFIG0_ACCEL_ODR_200_HZ;
+	} else if (val->val1 <= 400) {
+		*odr = ACCEL_CONFIG0_ACCEL_ODR_400_HZ;
+	} else if (val->val1 <= 800) {
+		*odr = ACCEL_CONFIG0_ACCEL_ODR_800_HZ;
+	} else {
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+static int icm506xx_hz_to_gyro_odr(const struct sensor_value *val,
+				   gyro_config0_gyro_odr_t *odr)
+{
+	if (val->val1 < 0 || val->val2 < 0 || (val->val1 == 0 && val->val2 == 0)) {
+		return -EINVAL;
+	}
+
+	if (val->val1 == 0 && val->val2 <= 781200) {
+		*odr = GYRO_CONFIG0_GYRO_ODR_0_7812_HZ;
+	} else if (val->val1 < 1 || (val->val1 == 1 && val->val2 <= 562500)) {
+		*odr = GYRO_CONFIG0_GYRO_ODR_1_5625_HZ;
+	} else if (val->val1 < 3 || (val->val1 == 3 && val->val2 <= 125000)) {
+		*odr = GYRO_CONFIG0_GYRO_ODR_3_125_HZ;
+	} else if (val->val1 < 6 || (val->val1 == 6 && val->val2 <= 250000)) {
+		*odr = GYRO_CONFIG0_GYRO_ODR_6_25_HZ;
+	} else if (val->val1 < 12 || (val->val1 == 12 && val->val2 <= 500000)) {
+		*odr = GYRO_CONFIG0_GYRO_ODR_12_5_HZ;
+	} else if (val->val1 <= 25) {
+		*odr = GYRO_CONFIG0_GYRO_ODR_25_HZ;
+	} else if (val->val1 <= 50) {
+		*odr = GYRO_CONFIG0_GYRO_ODR_50_HZ;
+	} else if (val->val1 <= 100) {
+		*odr = GYRO_CONFIG0_GYRO_ODR_100_HZ;
+	} else if (val->val1 <= 200) {
+		*odr = GYRO_CONFIG0_GYRO_ODR_200_HZ;
+	} else if (val->val1 <= 400) {
+		*odr = GYRO_CONFIG0_GYRO_ODR_400_HZ;
+	} else if (val->val1 <= 800) {
+		*odr = GYRO_CONFIG0_GYRO_ODR_800_HZ;
+	} else {
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+static int icm506xx_ms2_to_accel_fsr(const struct sensor_value *val,
+				     accel_config0_ap_accel_fs_sel_t *fsr)
+{
+	int32_t g = sensor_ms2_to_g(val);
+
+	if (g <= 0) {
+		return -EINVAL;
+	} else if (g <= 2) {
+		*fsr = ACCEL_CONFIG0_AP_ACCEL_FS_SEL_2_G;
+	} else if (g <= 4) {
+		*fsr = ACCEL_CONFIG0_AP_ACCEL_FS_SEL_4_G;
+	} else if (g <= 8) {
+		*fsr = ACCEL_CONFIG0_AP_ACCEL_FS_SEL_8_G;
+	} else if (g <= 16) {
+		*fsr = ACCEL_CONFIG0_AP_ACCEL_FS_SEL_16_G;
+#if INV_IMU_HIGH_FSR_SUPPORTED
+	} else if (g <= 32) {
+		*fsr = ACCEL_CONFIG0_AP_ACCEL_FS_SEL_32_G;
+#endif
+	} else {
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+static int icm506xx_rad_to_gyro_fsr(const struct sensor_value *val,
+				    gyro_config0_ap_gyro_fs_sel_t *fsr)
+{
+	int32_t mdps = sensor_rad_to_10udegrees(val) / 100;
+
+	if (mdps <= 0) {
+		return -EINVAL;
+#if INV_IMU_WEARABLE_SUPPORTED
+	} else if (mdps <= 15625) {
+		*fsr = GYRO_CONFIG0_AP_GYRO_FS_SEL_15_625_DPS;
+	} else if (mdps <= 31250) {
+		*fsr = GYRO_CONFIG0_AP_GYRO_FS_SEL_31_25_DPS;
+	} else if (mdps <= 62500) {
+		*fsr = GYRO_CONFIG0_AP_GYRO_FS_SEL_62_5_DPS;
+	} else if (mdps <= 125000) {
+		*fsr = GYRO_CONFIG0_AP_GYRO_FS_SEL_125_DPS;
+#endif
+	} else if (mdps <= 250000) {
+		*fsr = GYRO_CONFIG0_AP_GYRO_FS_SEL_250_DPS;
+	} else if (mdps <= 500000) {
+		*fsr = GYRO_CONFIG0_AP_GYRO_FS_SEL_500_DPS;
+	} else if (mdps <= 1000000) {
+		*fsr = GYRO_CONFIG0_AP_GYRO_FS_SEL_1000_DPS;
+	} else if (mdps <= 2000000) {
+		*fsr = GYRO_CONFIG0_AP_GYRO_FS_SEL_2000_DPS;
+#if INV_IMU_HIGH_FSR_SUPPORTED
+	} else if (mdps <= 4000000) {
+		*fsr = GYRO_CONFIG0_AP_GYRO_FS_SEL_4000_DPS;
+#endif
+	} else {
+		return -EINVAL;
+	}
+
+	return 0;
 }
 
 static int icm506xx_accel_config(struct icm506xx_data *drv_data, enum sensor_attribute attr,
@@ -212,44 +344,72 @@ static int icm506xx_accel_config(struct icm506xx_data *drv_data, enum sensor_att
 {
 	int err = 0;
 
-	if (attr == SENSOR_ATTR_CONFIGURATION) {
+	switch ((int)attr) {
+	case SENSOR_ATTR_CONFIGURATION:
 		err = icm506xx_set_accel_mode(&drv_data->driver, val->val1);
-	} else if (attr == SENSOR_ATTR_SAMPLING_FREQUENCY) {
-		pwr_mgmt0_accel_mode_t c_mode = icm506xx_get_accel_mode(&drv_data->driver);
+		break;
 
-		err = icm506xx_set_accel_frequency(&drv_data->driver, val->val1);
+	case SENSOR_ATTR_SAMPLING_FREQUENCY: {
+		pwr_mgmt0_accel_mode_t c_mode = icm506xx_get_accel_mode(&drv_data->driver);
+		accel_config0_accel_odr_t odr;
+
+		if (val->val1 == 0 && val->val2 == 0) {
+			return icm506xx_set_accel_mode(&drv_data->driver,
+						       PWR_MGMT0_ACCEL_MODE_OFF);
+		}
+
+		err = icm506xx_hz_to_accel_odr(val, &odr);
 		if (err < 0) {
 			return err;
 		}
 
-		if (val->val1 && c_mode == PWR_MGMT0_ACCEL_MODE_OFF) {
-			if (val->val1 <= ACCEL_CONFIG0_ACCEL_ODR_12_5_HZ) {
+		err = icm506xx_set_accel_frequency(&drv_data->driver, odr);
+		if (err < 0) {
+			return err;
+		}
+
+		if (c_mode == PWR_MGMT0_ACCEL_MODE_OFF) {
+			if (odr <= ACCEL_CONFIG0_ACCEL_ODR_12_5_HZ) {
 				err = icm506xx_set_accel_mode(&drv_data->driver,
 							      PWR_MGMT0_ACCEL_MODE_LN);
 			} else {
 				err = icm506xx_set_accel_mode(&drv_data->driver,
 							      PWR_MGMT0_ACCEL_MODE_LP);
 			}
-		} else if (val->val1 == 0) {
-			err = icm506xx_set_accel_mode(&drv_data->driver, PWR_MGMT0_ACCEL_MODE_OFF);
-		} else {
-			LOG_ERR("Wrong config with accel mode");
 		}
-	} else if (attr == SENSOR_ATTR_FULL_SCALE) {
-		err = icm506xx_set_accel_fsr(&drv_data->driver, val->val1);
+		break;
+	}
+
+	case SENSOR_ATTR_FULL_SCALE: {
+		accel_config0_ap_accel_fs_sel_t fsr;
+
+		err = icm506xx_ms2_to_accel_fsr(val, &fsr);
+		if (err < 0) {
+			return err;
+		}
+
+		err = icm506xx_set_accel_fsr(&drv_data->driver, fsr);
 		if (err != 0) {
 			return err;
 		}
 
-		drv_data->edata.header.accel_fs = val->val1;
-	} else if ((enum sensor_attribute_icm506xx)attr == SENSOR_ATTR_BW_FILTER_LPF) {
-		err = icm506xx_set_accel_ln_bw(&drv_data->driver, val->val1);
-	} else if ((enum sensor_attribute_icm506xx)attr == SENSOR_ATTR_AVERAGING) {
-		err = icm506xx_set_accel_lp_avg(&drv_data->driver, val->val1);
-	} else {
-		LOG_ERR("Unsupported attribute");
-		return -EINVAL;
+		drv_data->edata.header.accel_fs = fsr;
+		break;
 	}
+
+	case SENSOR_ATTR_BW_FILTER_LPF:
+		err = icm506xx_set_accel_ln_bw(&drv_data->driver, val->val1);
+		break;
+
+	case SENSOR_ATTR_AVERAGING:
+		err = icm506xx_set_accel_lp_avg(&drv_data->driver, val->val1);
+		break;
+
+	default:
+		LOG_ERR("Unsupported attribute: %d", attr);
+		return -ENOTSUP;
+	}
+
 	return err;
 }
 
@@ -258,38 +418,65 @@ static int icm506xx_gyro_config(struct icm506xx_data *drv_data, enum sensor_attr
 {
 	int err = 0;
 
-	if (attr == SENSOR_ATTR_CONFIGURATION) {
+	switch ((int)attr) {
+	case SENSOR_ATTR_CONFIGURATION:
 		err = icm506xx_set_gyro_mode(&drv_data->driver, val->val1);
-	} else if (attr == SENSOR_ATTR_SAMPLING_FREQUENCY) {
-		pwr_mgmt0_gyro_mode_t c_mode = icm506xx_get_gyro_mode(&drv_data->driver);
+		break;
 
-		err = icm506xx_set_gyro_frequency(&drv_data->driver, val->val1);
+	case SENSOR_ATTR_SAMPLING_FREQUENCY: {
+		pwr_mgmt0_gyro_mode_t c_mode = icm506xx_get_gyro_mode(&drv_data->driver);
+		gyro_config0_gyro_odr_t odr;
+
+		if (val->val1 == 0 && val->val2 == 0) {
+			return icm506xx_set_gyro_mode(&drv_data->driver,
+						      PWR_MGMT0_GYRO_MODE_OFF);
+		}
+
+		err = icm506xx_hz_to_gyro_odr(val, &odr);
 		if (err < 0) {
 			return err;
 		}
 
-		if (val->val1 && c_mode == PWR_MGMT0_GYRO_MODE_OFF) {
-			err = icm506xx_set_gyro_mode(&drv_data->driver, PWR_MGMT0_GYRO_MODE_LN);
-		} else if (val->val1 == 0) {
-			err = icm506xx_set_gyro_mode(&drv_data->driver, PWR_MGMT0_GYRO_MODE_OFF);
-		} else {
-			LOG_ERR("Wrong config with gyro mode");
+		err = icm506xx_set_gyro_frequency(&drv_data->driver, odr);
+		if (err < 0) {
+			return err;
 		}
-	} else if (attr == SENSOR_ATTR_FULL_SCALE) {
-		err = icm506xx_set_gyro_fsr(&drv_data->driver, val->val1);
+
+		if (c_mode == PWR_MGMT0_GYRO_MODE_OFF) {
+			err = icm506xx_set_gyro_mode(&drv_data->driver, PWR_MGMT0_GYRO_MODE_LN);
+		}
+		break;
+	}
+
+	case SENSOR_ATTR_FULL_SCALE: {
+		gyro_config0_ap_gyro_fs_sel_t fsr;
+
+		err = icm506xx_rad_to_gyro_fsr(val, &fsr);
+		if (err < 0) {
+			return err;
+		}
+
+		err = icm506xx_set_gyro_fsr(&drv_data->driver, fsr);
 		if (err != 0) {
 			return err;
 		}
 
-		drv_data->edata.header.gyro_fs = val->val1;
-	} else if ((enum sensor_attribute_icm506xx)attr == SENSOR_ATTR_BW_FILTER_LPF) {
-		err = icm506xx_set_gyro_ln_bw(&drv_data->driver, val->val1);
-	} else {
-		LOG_ERR("Unsupported attribute");
-		return -EINVAL;
+		drv_data->edata.header.gyro_fs = fsr;
+		break;
 	}
+
+	case SENSOR_ATTR_BW_FILTER_LPF:
+		err = icm506xx_set_gyro_ln_bw(&drv_data->driver, val->val1);
+		break;
+
+	default:
+		LOG_ERR("Unsupported attribute: %d", attr);
+		return -ENOTSUP;
+	}
+
 	return err;
 }
+
 
 static int icm506xx_attr_set(const struct device *dev, enum sensor_channel chan,
 			     enum sensor_attribute attr, const struct sensor_value *val)
@@ -302,23 +489,9 @@ static int icm506xx_attr_set(const struct device *dev, enum sensor_channel chan,
 		return icm506xx_accel_config(drv_data, attr, val);
 	} else if (SENSOR_CHANNEL_IS_GYRO(chan)) {
 		return icm506xx_gyro_config(drv_data, attr, val);
-	} else {
-		LOG_ERR("Unsupported channel");
-		(void)drv_data;
-		return -EINVAL;
 	}
 
-	return 0;
-}
-
-static int icm506xx_attr_get(const struct device *dev, enum sensor_channel chan,
-			     enum sensor_attribute attr, struct sensor_value *val)
-{
-	ARG_UNUSED(dev);
-	ARG_UNUSED(chan);
-	ARG_UNUSED(attr);
-	__ASSERT_NO_MSG(val != NULL);
-	
+	LOG_ERR("Unsupported channel: %d", chan);
 	return -ENOTSUP;
 }
 
@@ -482,7 +655,6 @@ static DEVICE_API(sensor, icm506xx_driver_api) = {
 	.sample_fetch = icm506xx_sample_fetch,
 	.channel_get = icm506xx_channel_get,
 	.attr_set = icm506xx_attr_set,
-	.attr_get = icm506xx_attr_get,
 #if defined(CONFIG_ICM506XX_TRIGGER)
 	.trigger_set = icm506xx_trigger_set,
 #endif /* CONFIG_ICM506XX_TRIGGER */
@@ -603,11 +775,6 @@ static int icm506xx_init(const struct device *dev)
 		return err;
 	}
 
-	/** Wait before indirect register write is made effective
-	 * before proceeding with next one.
-	 */
-	k_sleep(K_MSEC(1));
-
 	err = icm506xx_set_accel_ln_bw(&data->driver, cfg->settings.accel.lpf);
 	if (err < 0) {
 		LOG_ERR("Failed to set Accel BW settings: %d", err);
@@ -632,6 +799,8 @@ static int icm506xx_init(const struct device *dev)
 		 * intentional fall-through
 		 */
 	}
+
+	icm506xx_get_endianness(&data->driver);
 
 #ifdef CONFIG_TDK_APEX
 	/* Initialize APEX */
@@ -700,7 +869,6 @@ static int icm506xx_init(const struct device *dev)
 					DT_INST_PROP(inst, fifo_watermark_equals),                 \
 			},                                                                         \
 		.int_gpio = GPIO_DT_SPEC_INST_GET_OR(inst, int_gpios, {0}),                        \
-		.apex = DT_INST_ENUM_IDX(inst, apex),                                              \
 	};                                                                                         \
 	static struct icm506xx_data icm506xx_data_##inst = {                                       \
 		.edata.header =                                                                    \
@@ -726,7 +894,7 @@ static int icm506xx_init(const struct device *dev)
 				"Invalid accel ODR setting. Please check supported ODRs for LP and LN"); \
 	   BUILD_ASSERT(ICM506XX_VALID_GYRO_ODR(DT_INST_PROP(inst, gyro_pwr_mode), \
 							DT_INST_PROP(inst, gyro_odr)), \
-				"Invalid gyro ODR setting. Please check supported ODRs for LP and LN"); \
+				"Invalid gyro ODR setting. Please check supported ODRs for LN"); \
 		   \
 	/* Build-time settings verification: Inform the user of invalid settings at build time */  \
 	SENSOR_DEVICE_DT_INST_DEFINE(inst, icm506xx_init, NULL, &icm506xx_data_##inst,             \
@@ -738,18 +906,6 @@ static int icm506xx_init(const struct device *dev)
 DT_INST_FOREACH_STATUS_OKAY(ICM506XX_INIT)
 
 #undef DT_DRV_COMPAT
-#define DT_DRV_COMPAT invensense_icm50608
-DT_INST_FOREACH_STATUS_OKAY(ICM506XX_INIT)
-
-#undef DT_DRV_COMPAT
 #define DT_DRV_COMPAT invensense_icm50672
-DT_INST_FOREACH_STATUS_OKAY(ICM506XX_INIT)
-
-#undef DT_DRV_COMPAT
-#define DT_DRV_COMPAT invensense_icm51607
-DT_INST_FOREACH_STATUS_OKAY(ICM506XX_INIT)
-
-#undef DT_DRV_COMPAT
-#define DT_DRV_COMPAT invensense_icm51672
 DT_INST_FOREACH_STATUS_OKAY(ICM506XX_INIT)
 

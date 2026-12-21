@@ -1,10 +1,7 @@
-# Copyright (c) 2025 Croxel Inc.
-# Copyright (c) 2025 CogniPilot Foundation
 # SPDX-License-Identifier: Apache-2.0
 
 zephyr_library()
 zephyr_include_directories(.)
-zephyr_library_include_directories(${ZEPHYR_HAL_TDK_MODULE_DIR}/icm506xx)
 
 zephyr_library_sources(
   icm506xx.c

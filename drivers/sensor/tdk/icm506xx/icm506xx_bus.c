@@ -1,6 +1,5 @@
 /*
- * Copyright (c) 2025 Croxel, Inc.
- * Copyright (c) 2025 CogniPilot Foundation
+ * Copyright (c) 2025 TDK Invensense
  *
  * SPDX-License-Identifier: Apache-2.0
  */

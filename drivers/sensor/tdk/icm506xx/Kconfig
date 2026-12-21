@@ -1,50 +1,24 @@
-# Copyright (c) 2025 Croxel Inc.
-# Copyright (c) 2025 CogniPilot Foundation
 # SPDX-License-Identifier: Apache-2.0
 
 menuconfig ICM506XX
 	bool "ICM506XX High-precision 6-Axis Motion Tracking Device"
 	default y
 	depends on DT_HAS_INVENSENSE_ICM50607_ENABLED || \
-		DT_HAS_INVENSENSE_ICM50608_ENABLED || \
-		DT_HAS_INVENSENSE_ICM50672_ENABLED || \
-		DT_HAS_INVENSENSE_ICM51607_ENABLED || \
-		DT_HAS_INVENSENSE_ICM51672_ENABLED
+		DT_HAS_INVENSENSE_ICM50672_ENABLED
 	select SPI if $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50607),spi) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50608),spi) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),spi) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51607),spi) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51672),spi)		
+		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),spi)
 	select SPI_RTIO if $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50607),spi) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50608),spi) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),spi) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51607),spi) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51672),spi)	
+		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),spi)
 	select I2C if $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50607),i2c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50608),i2c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),i2c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51607),i2c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51672),i2c)	
+		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),i2c)
 	select I2C_RTIO if $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50607),i2c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50608),i2c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),i2c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51607),i2c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51672),i2c)	
+		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),i2c)
 	select I3C if $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50607),i3c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50608),i3c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),i3c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51607),i3c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51672),i3c)	
+		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),i3c)
 	select I3C_RTIO if $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50607),i3c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50608),i3c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),i3c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51607),i3c) \
-		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51672),i3c)	
+		|| $(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),i3c)
 	select USE_EMD_ICM50607 if DT_HAS_INVENSENSE_ICM50607_ENABLED
-	select USE_EMD_ICM50608 if DT_HAS_INVENSENSE_ICM50608_ENABLED
 	select USE_EMD_ICM50672 if DT_HAS_INVENSENSE_ICM50672_ENABLED
-	select USE_EMD_ICM51607 if DT_HAS_INVENSENSE_ICM51607_ENABLED
-	select USE_EMD_ICM51672 if DT_HAS_INVENSENSE_ICM51672_ENABLED
 	help
 	  Enable driver for ICM506XX High-precision 6-axis motion
 	  tracking device.
@@ -64,10 +38,7 @@ config ICM506XX_TRIGGER_GLOBAL_THREAD
 	bool "Use global thread"
 	select GPIO
 	depends on $(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM50607),int-gpios) || \
-			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM50608),int-gpios) || \
-			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM50672),int-gpios) || \
-			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM51607),int-gpios) || \
-			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM51672),int-gpios)
+			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM50672),int-gpios)
 	depends on !ICM506XX_STREAM
 	select ICM506XX_TRIGGER
 	select TDK_APEX
@@ -76,10 +47,7 @@ config ICM506XX_TRIGGER_OWN_THREAD
 	bool "Use own thread"
 	select GPIO
 	depends on $(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM50607),int-gpios) || \
-			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM50608),int-gpios) || \
-			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM50672),int-gpios) || \
-			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM51607),int-gpios) || \
-			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM51672),int-gpios)
+			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM50672),int-gpios)
 	depends on !ICM506XX_STREAM
 	select ICM506XX_TRIGGER
 	select TDK_APEX
@@ -109,15 +77,9 @@ config ICM506XX_THREAD_STACK_SIZE
 config ICM506XX_STREAM
 	bool "Streaming mode"
 	depends on $(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM50607),int-gpios) || \
-			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM50608),int-gpios) || \
 			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM50672),int-gpios) || \
-			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM51607),int-gpios) || \
-			$(dt_compat_any_has_prop,$(DT_COMPAT_INVENSENSE_ICM51672),int-gpios) || \
 			$(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50607),i3c) || \
-			$(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50608),i3c) || \
-			$(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),i3c) || \
-			$(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51607),i3c) || \
-			$(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM51672),i3c)
+			$(dt_compat_on_bus,$(DT_COMPAT_INVENSENSE_ICM50672),i3c)
 	select TDK_APEX
 	help
 	  Enable streaming of sensor data.

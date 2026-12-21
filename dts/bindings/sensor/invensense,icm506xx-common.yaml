@@ -1,6 +1,3 @@
-# Copyright (c) 2024 Intel Corporation
-# Copyright (c) 2025 Croxel Inc.
-# Copyright (c) 2025 CogniPilot Foundation
 # Copyright (c) 2026 TDK Invensense
 # SPDX-License-Identifier: Apache-2.0
 
@@ -151,17 +148,4 @@ properties:
 
       Otherwise, it will generate interrupts when the level is greater or equals the FIFO Watermark
       Threshold (count >= watermark).
-
-  apex:
-    type: string
-    default: "none"
-    description: |
-      APEX (Advanced Pedometer and Event Detection) features. It consists of:
-      * Tilt Detection: Detects the Tilt when tilting the board with an angle of
-                        30 degrees or more held for 4 seconds.
-      * Wake on Motion (WoM): Detects motion per axis exceeding 195 mg threshold.
-    enum:
-      - "none"
-      - "tilt"
-      - "wom"
 

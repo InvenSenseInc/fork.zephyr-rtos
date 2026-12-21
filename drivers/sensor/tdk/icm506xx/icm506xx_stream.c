@@ -1,7 +1,5 @@
 /*
- * Copyright (c) 2023 Google LLC
- * Copyright (c) 2025 Croxel Inc.
- * Copyright (c) 2025 CogniPilot Foundation
+ * Copyright (c) 2025 TDK Invensense
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -363,8 +361,8 @@ static void icm506xx_event_handler(const struct device *dev)
 		/** In FIFO data, the scale is fixed, irrespective of
 		 * the configured settings.
 		 */
-		buf->header.accel_fs = ICM506XX_DT_ACCEL_FS_32;
-		buf->header.gyro_fs = ICM506XX_DT_GYRO_FS_4000;
+		buf->header.accel_fs = data->edata.header.accel_fs;
+		buf->header.gyro_fs = data->edata.header.gyro_fs;
 		buf->header.channels = 0x7F; /* Signal all channels are available */
 		buf->header.fifo_count = should_read_all_fifo(read_cfg)
 						 ? FIFO_COUNT_MAX_HIGH_RES

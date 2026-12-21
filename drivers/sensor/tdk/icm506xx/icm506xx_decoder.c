@@ -1,7 +1,5 @@
 /*
- * Copyright (c) 2023 Google LLC
- * Copyright (c) 2025 Croxel Inc.
- * Copyright (c) 2025 CogniPilot Foundation
+ * Copyright (c) 2025 TDK Invensense
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -388,75 +386,26 @@ static int icm506xx_one_shot_decode(const uint8_t *buffer, struct sensor_chan_sp
 
 static q31_t icm506xx_fifo_read_temp_from_packet(const uint8_t *pkt)
 {
-	struct icm506xx_encoded_fifo_payload *fdata = (struct icm506xx_encoded_fifo_payload *)pkt;
+	int16_t raw_temp = (int16_t)sys_get_le16(&pkt[7]);
 
-	int32_t whole;
-	uint32_t fraction;
-	int64_t intermediate;
-	int8_t shift;
-	int err;
-
-	err = icm506xx_get_shift(SENSOR_CHAN_DIE_TEMP, 0, 0, &shift);
-	if (err != 0) {
-		return -1;
-	}
-
-	icm506xx_temp_c(fdata->temp, &whole, &fraction);
-
-	intermediate = ((int64_t)whole * INT64_C(1000000) + fraction);
-	if (shift < 0) {
-		intermediate =
-			intermediate * ((int64_t)INT32_MAX + 1) * (1 << -shift) / INT64_C(1000000);
-	} else {
-		intermediate =
-			intermediate * ((int64_t)INT32_MAX + 1) / ((1 << shift) * INT64_C(1000000));
-	}
-
-	return CLAMP(intermediate, INT32_MIN, INT32_MAX);
+	return ((int32_t)raw_temp * 31659) + (((int32_t)raw_temp * 187) / 207) + (25 << 22);
 }
 
 static int icm506xx_fifo_read_imu_from_packet(const uint8_t *pkt, bool is_accel,
 					      uint8_t axis_offset, q31_t *out)
 {
-	uint32_t unsigned_value;
-	int32_t signed_value;
-	int offset = 1 + (axis_offset * 2) + (is_accel ? 0 : 6);
-	uint32_t mask = is_accel ? GENMASK(7, 4) : GENMASK(3, 0);
-	uint8_t accel_fs = ICM506XX_DT_ACCEL_FS_32;
-	uint8_t gyro_fs = ICM506XX_DT_GYRO_FS_4000;
+	int offset = 1 + (axis_offset * 2) + (is_accel ? 0 : 8);
+	int16_t raw_s16 = (int16_t)sys_get_le16(&pkt[offset]);
 
-	int32_t whole;
-	int32_t fraction;
-	int64_t intermediate;
-	int8_t shift;
-
-	unsigned_value = (pkt[offset] | (pkt[offset + 1] << 8));
-	if (unsigned_value == FIFO_NO_DATA) {
+	if (raw_s16 == INT16_MIN) {
 		return -ENODATA;
 	}
 
-	unsigned_value =
-		(unsigned_value << 4) | ((pkt[17 + axis_offset] & mask) >> (is_accel ? 4 : 0));
-	signed_value = sign_extend(unsigned_value, 19);
-
-	if (!is_accel) {
-		icm506xx_get_shift(SENSOR_CHAN_GYRO_XYZ, accel_fs, gyro_fs, &shift);
-		icm506xx_gyro_rads(gyro_fs, signed_value, true, &whole, &fraction);
+	if (is_accel) {
+		*out = ((int32_t)raw_s16 * 40168) + (((int32_t)raw_s16 * 384) / 10000);
 	} else {
-		icm506xx_get_shift(SENSOR_CHAN_ACCEL_XYZ, accel_fs, gyro_fs, &shift);
-		icm506xx_accel_ms(accel_fs, signed_value, true, &whole, &fraction);
+		*out = ((int32_t)raw_s16 * 1117) + (((int32_t)raw_s16 * 1072) / 100000);
 	}
-
-	intermediate = ((int64_t)whole * INT64_C(1000000) + fraction);
-	if (shift < 0) {
-		intermediate =
-			intermediate * ((int64_t)INT32_MAX + 1) * (1 << -shift) / INT64_C(1000000);
-	} else {
-		intermediate =
-			intermediate * ((int64_t)INT32_MAX + 1) / ((1 << shift) * INT64_C(1000000));
-	}
-
-	*out = CLAMP(intermediate, INT32_MIN, INT32_MAX);
 
 	return 0;
 }
@@ -464,82 +413,85 @@ static int icm506xx_fifo_read_imu_from_packet(const uint8_t *pkt, bool is_accel,
 static int icm506xx_fifo_decode(const uint8_t *buffer, struct sensor_chan_spec chan_spec,
 				uint32_t *fit, uint16_t max_count, void *data_out)
 {
-	struct icm506xx_encoded_data *edata = (struct icm506xx_encoded_data *)buffer;
-	struct icm506xx_encoded_fifo_payload *frame_begin = edata->fifo_payload;
+	const struct icm506xx_encoded_data *edata = (const struct icm506xx_encoded_data *)buffer;
+	const struct icm506xx_encoded_fifo_payload *frame_begin = edata->fifo_payload;
+	uint16_t total = edata->header.fifo_count;
 	int count = 0;
-	int err;
 
-	if (*fit >= edata->header.fifo_count || chan_spec.chan_idx != 0) {
+	if (*fit >= total || chan_spec.chan_idx != 0) {
 		return 0;
 	}
 
-	uint16_t total = edata->header.fifo_count;
-
 	/*
-	 * Each 20-byte FIFO packet contains a 16-bit hardware timestamp at 16μs resolution.
+	 * Each 20-byte FIFO packet contains a 16-bit hardware timestamp at 16 us resolution.
 	 * The last packet's timestamp correlates with the host IRQ time (edata->header.timestamp).
-	 * Casting the delta to int16_t handles 16-bit counter wraparound — valid for batch
-	 * spans up to ±32767 * 16μs ≈ ±524ms.
+	 * Casting the delta to int16_t handles 16-bit counter wraparound -- valid for batch
+	 * spans up to +/- 32767 * 16 us (~524 ms).
 	 *
-	 * base_timestamp_ns = host_irq_time + (ts_first - ts_last) * 16μs
-	 *                   ≈ host time of the first sample in the batch
+	 * base_timestamp_ns = host_irq_time + (ts_first - ts_last) * 16 us
+	 *                   -> host time of the first sample in the batch
 	 */
-	uint16_t ts_first = (total > 0) ? frame_begin[0].timestamp : 0;
-	uint16_t ts_last  = (total > 0) ? frame_begin[total - 1].timestamp : 0;
-	int32_t  span_ns  = (int16_t)(ts_first - ts_last) * (int32_t)ICM506XX_HW_TS_NS_PER_TICK;
-	uint64_t base_ts  = edata->header.timestamp + (int64_t)span_ns;
+	uint16_t ts_first = (total > 0) ? sys_get_le16(&frame_begin[0].buf[15]) : 0;
+	uint16_t ts_last = (total > 0) ? sys_get_le16(&frame_begin[total - 1].buf[15]) : 0;
+	int32_t span_ns = (int16_t)(ts_first - ts_last) * (int32_t)ICM506XX_HW_TS_NS_PER_TICK;
+	uint64_t base_ts = edata->header.timestamp + (int64_t)span_ns;
 
-	while (count < max_count && (*fit < edata->header.fifo_count)) {
-		struct icm506xx_encoded_fifo_payload *fdata = &frame_begin[*fit];
-
-		/* Per-packet delta from first sample using hardware timestamps */
-		uint32_t hw_delta_ns = (uint32_t)((int16_t)(fdata->timestamp - ts_first) *
-						   (int32_t)ICM506XX_HW_TS_NS_PER_TICK);
+	while (count < max_count && (*fit < total)) {
+		const struct icm506xx_encoded_fifo_payload *fdata = &frame_begin[*fit];
+		uint16_t pkt_ts = sys_get_le16(&fdata->buf[15]);
+		uint32_t hw_delta_ns = (uint32_t)((int16_t)(pkt_ts - ts_first) *
+						  (int32_t)ICM506XX_HW_TS_NS_PER_TICK);
+		int err = 0;
 
 		switch (chan_spec.chan_type) {
 		case SENSOR_CHAN_ACCEL_XYZ:
 		case SENSOR_CHAN_GYRO_XYZ: {
 			struct sensor_three_axis_data *out = data_out;
-			bool is_accel = chan_spec.chan_type == SENSOR_CHAN_ACCEL_XYZ;
+			bool is_accel = (chan_spec.chan_type == SENSOR_CHAN_ACCEL_XYZ);
 
-			icm506xx_get_shift(chan_spec.chan_type, edata->header.accel_fs,
-					   edata->header.gyro_fs, &out->shift);
+			if (count == 0) {
+				icm506xx_get_shift(chan_spec.chan_type, edata->header.accel_fs,
+						   edata->header.gyro_fs, &out->shift);
+				out->header.base_timestamp_ns = base_ts;
+			}
 
-			out->header.base_timestamp_ns = base_ts;
 			out->readings[count].timestamp_delta = hw_delta_ns;
 
-			err = icm506xx_fifo_read_imu_from_packet((uint8_t *)fdata, is_accel, 0,
+			err = icm506xx_fifo_read_imu_from_packet(fdata->buf, is_accel, 0,
 								 &out->readings[count].x);
-			err |= icm506xx_fifo_read_imu_from_packet((uint8_t *)fdata, is_accel, 1,
+			err |= icm506xx_fifo_read_imu_from_packet(fdata->buf, is_accel, 1,
 								  &out->readings[count].y);
-			err |= icm506xx_fifo_read_imu_from_packet((uint8_t *)fdata, is_accel, 2,
+			err |= icm506xx_fifo_read_imu_from_packet(fdata->buf, is_accel, 2,
 								  &out->readings[count].z);
-			if (err != 0) {
-				count--;
-			}
 			break;
 		}
 		case SENSOR_CHAN_DIE_TEMP: {
 			struct sensor_q31_data *out = data_out;
 
-			icm506xx_get_shift(chan_spec.chan_type, edata->header.accel_fs,
-					   edata->header.gyro_fs, &out->shift);
+			if (count == 0) {
+				icm506xx_get_shift(chan_spec.chan_type, edata->header.accel_fs,
+						   edata->header.gyro_fs, &out->shift);
+				out->header.base_timestamp_ns = base_ts;
+			}
 
-			out->header.base_timestamp_ns = base_ts;
 			out->readings[count].timestamp_delta = hw_delta_ns;
 			out->readings[count].temperature =
-				icm506xx_fifo_read_temp_from_packet((uint8_t *)fdata);
+				icm506xx_fifo_read_temp_from_packet(fdata->buf);
 			break;
 		}
 		default:
 			return 0;
 		}
+
 		*fit = *fit + 1;
-		count++;
+		if (err == 0) {
+			count++;
+		}
 	}
 
 	return count;
 }
+
 
 static int icm506xx_decoder_decode(const uint8_t *buffer, struct sensor_chan_spec chan_spec,
 				   uint32_t *fit, uint16_t max_count, void *data_out)
