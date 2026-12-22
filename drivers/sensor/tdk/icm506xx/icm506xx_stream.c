@@ -192,7 +192,7 @@ static void icm506xx_complete_handler(struct rtio *ctx, const struct rtio_sqe *s
 			}
 		}
 
-		LOG_INF("APEX event - TAP:%d, TILT:%d, WOM:%d, FF:%d double_tap : %d",
+		LOG_DBG("APEX event - TAP:%d, TILT:%d, WOM:%d, FF:%d double_tap : %d",
 			data->stream.data.events.tap,
 			data->stream.data.events.tilt,
 			data->stream.data.events.wom,
@@ -558,7 +558,6 @@ void icm506xx_stream_submit(const struct device *dev, struct rtio_iodev_sqe *iod
 
 
 		if (apex_enabled) {
-			//int1_cfg.int1_en_fifo_ths = false;
 			int1_cfg.int1_en_apex_event = true;
 		}
 #endif
@@ -572,17 +571,29 @@ void icm506xx_stream_submit(const struct device *dev, struct rtio_iodev_sqe *iod
 		}
 
 #ifdef CONFIG_TDK_APEX
-		icm506xx_apex_disable(&data->driver);
+		if (data->stream.settings.enabled.freefall ||
+			data->stream.settings.enabled.tap ||
+			data->stream.settings.enabled.double_tap) {
+			icm506xx_apex_enable_init(&data->driver, ACCEL_CONFIG0_ACCEL_ODR_800_HZ);
+		} else {
+			icm506xx_apex_enable_init(&data->driver, ACCEL_CONFIG0_ACCEL_ODR_50_HZ);
+		}
 
 		if (apex_enabled) {
 			if (data->stream.settings.enabled.tap || 
 				data->stream.settings.enabled.double_tap) {
 				icm506xx_apex_enable_tap(&data->driver);
-			} else if (data->stream.settings.enabled.wom) {
+			}
+
+			if (data->stream.settings.enabled.wom) {
 				icm506xx_apex_enable_wom(&data->driver);
-			} else if (data->stream.settings.enabled.tilt) {
+			}
+
+			if (data->stream.settings.enabled.tilt) {
 				icm506xx_apex_enable_tilt(&data->driver);
-			} else if (data->stream.settings.enabled.freefall) {
+			}
+
+			if (data->stream.settings.enabled.freefall) {
 				icm506xx_apex_enable_ff(&data->driver);
 			}
 		}

@@ -386,16 +386,27 @@ static int icm506xx_one_shot_decode(const uint8_t *buffer, struct sensor_chan_sp
 
 static q31_t icm506xx_fifo_read_temp_from_packet(const uint8_t *pkt)
 {
-	int16_t raw_temp = (int16_t)sys_get_le16(&pkt[7]);
+	/* Byte 1 is 1-byte signed temperature (sensitivity = 2.07 LSB/degC, offset = 25 degC) */
+	int8_t raw_temp = (int8_t)pkt[1];
 
-	return ((int32_t)raw_temp * 31659) + (((int32_t)raw_temp * 187) / 207) + (25 << 22);
+	return ((int32_t)raw_temp * 2026233) + (((int32_t)raw_temp * 169) / 207) + (25 << 22);
 }
 
 static int icm506xx_fifo_read_imu_from_packet(const uint8_t *pkt, bool is_accel,
 					      uint8_t axis_offset, q31_t *out)
 {
-	int offset = 1 + (axis_offset * 2) + (is_accel ? 0 : 8);
-	int16_t raw_s16 = (int16_t)sys_get_le16(&pkt[offset]);
+	fifo_header_t header = { .Byte = pkt[0] };
+
+	/* Check if this 8-byte FIFO frame actually contains the requested sensor type */
+	if (header.bits.invalid ||
+	    (is_accel && !header.bits.accel) ||
+	    (!is_accel && !header.bits.gyro)) {
+		return -ENODATA;
+	}
+
+	/* Bytes 2..3: X, Bytes 4..5: Y, Bytes 6..7: Z (Big-Endian) */
+	int offset = 2 + (axis_offset * 2);
+	int16_t raw_s16 = (int16_t)sys_get_be16(&pkt[offset]);
 
 	if (raw_s16 == INT16_MIN) {
 		return -ENODATA;
@@ -410,6 +421,7 @@ static int icm506xx_fifo_read_imu_from_packet(const uint8_t *pkt, bool is_accel,
 	return 0;
 }
 
+
 static int icm506xx_fifo_decode(const uint8_t *buffer, struct sensor_chan_spec chan_spec,
 				uint32_t *fit, uint16_t max_count, void *data_out)
 {
@@ -422,25 +434,9 @@ static int icm506xx_fifo_decode(const uint8_t *buffer, struct sensor_chan_spec c
 		return 0;
 	}
 
-	/*
-	 * Each 20-byte FIFO packet contains a 16-bit hardware timestamp at 16 us resolution.
-	 * The last packet's timestamp correlates with the host IRQ time (edata->header.timestamp).
-	 * Casting the delta to int16_t handles 16-bit counter wraparound -- valid for batch
-	 * spans up to +/- 32767 * 16 us (~524 ms).
-	 *
-	 * base_timestamp_ns = host_irq_time + (ts_first - ts_last) * 16 us
-	 *                   -> host time of the first sample in the batch
-	 */
-	uint16_t ts_first = (total > 0) ? sys_get_le16(&frame_begin[0].buf[15]) : 0;
-	uint16_t ts_last = (total > 0) ? sys_get_le16(&frame_begin[total - 1].buf[15]) : 0;
-	int32_t span_ns = (int16_t)(ts_first - ts_last) * (int32_t)ICM506XX_HW_TS_NS_PER_TICK;
-	uint64_t base_ts = edata->header.timestamp + (int64_t)span_ns;
-
 	while (count < max_count && (*fit < total)) {
 		const struct icm506xx_encoded_fifo_payload *fdata = &frame_begin[*fit];
-		uint16_t pkt_ts = sys_get_le16(&fdata->buf[15]);
-		uint32_t hw_delta_ns = (uint32_t)((int16_t)(pkt_ts - ts_first) *
-						  (int32_t)ICM506XX_HW_TS_NS_PER_TICK);
+		fifo_header_t header = { .Byte = fdata->buf[0] };
 		int err = 0;
 
 		switch (chan_spec.chan_type) {
@@ -452,10 +448,10 @@ static int icm506xx_fifo_decode(const uint8_t *buffer, struct sensor_chan_spec c
 			if (count == 0) {
 				icm506xx_get_shift(chan_spec.chan_type, edata->header.accel_fs,
 						   edata->header.gyro_fs, &out->shift);
-				out->header.base_timestamp_ns = base_ts;
+				out->header.base_timestamp_ns = edata->header.timestamp;
 			}
 
-			out->readings[count].timestamp_delta = hw_delta_ns;
+			out->readings[count].timestamp_delta = 0;
 
 			err = icm506xx_fifo_read_imu_from_packet(fdata->buf, is_accel, 0,
 								 &out->readings[count].x);
@@ -468,13 +464,18 @@ static int icm506xx_fifo_decode(const uint8_t *buffer, struct sensor_chan_spec c
 		case SENSOR_CHAN_DIE_TEMP: {
 			struct sensor_q31_data *out = data_out;
 
+			if (header.bits.invalid || (int8_t)fdata->buf[1] == INT8_MIN) {
+				err = -ENODATA;
+				break;
+			}
+
 			if (count == 0) {
 				icm506xx_get_shift(chan_spec.chan_type, edata->header.accel_fs,
 						   edata->header.gyro_fs, &out->shift);
-				out->header.base_timestamp_ns = base_ts;
+				out->header.base_timestamp_ns = edata->header.timestamp;
 			}
 
-			out->readings[count].timestamp_delta = hw_delta_ns;
+			out->readings[count].timestamp_delta = 0;
 			out->readings[count].temperature =
 				icm506xx_fifo_read_temp_from_packet(fdata->buf);
 			break;
@@ -491,7 +492,6 @@ static int icm506xx_fifo_decode(const uint8_t *buffer, struct sensor_chan_spec c
 
 	return count;
 }
-
 
 static int icm506xx_decoder_decode(const uint8_t *buffer, struct sensor_chan_spec chan_spec,
 				   uint32_t *fit, uint16_t max_count, void *data_out)

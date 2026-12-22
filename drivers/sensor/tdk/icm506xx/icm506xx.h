@@ -50,21 +50,13 @@ struct icm506xx_encoded_payload {
 
 struct icm506xx_encoded_fifo_payload {
 	union {
-		uint8_t buf[16];
+		uint8_t buf[8];
 		struct {
 			uint8_t header;
-			struct {
-				int16_t x;
-				int16_t y;
-				int16_t z;
-			} accel;
-			int16_t temp;
-			struct {
-				int16_t x;
-				int16_t y;
-				int16_t z;
-			} gyro;
-			uint8_t timestamp;
+			int8_t temp;
+			int16_t x;
+			int16_t y;
+			int16_t z;
 		} __packed;
 	};
 };
@@ -207,7 +199,7 @@ void icm506xx_gyro_rads(uint8_t fs, int32_t in, bool high_res, int32_t *out_rads
 void icm506xx_temp_c(int32_t in, int32_t *out_c, uint32_t *out_uc);
 
 #ifdef CONFIG_TDK_APEX
-int icm506xx_apex_disable(inv_imu_device_t *s);
+int icm506xx_apex_enable_init(inv_imu_device_t *s, const accel_config0_accel_odr_t frequency);
 int icm506xx_apex_enable_tilt(inv_imu_device_t *s);
 int icm506xx_apex_enable_wom(inv_imu_device_t *s);
 int icm506xx_apex_enable_tap(inv_imu_device_t *s);
