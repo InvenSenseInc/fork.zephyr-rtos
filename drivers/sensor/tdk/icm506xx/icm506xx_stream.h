@@ -1,0 +1,14 @@
+/*
+ * Copyright (c) 2025 TDK Invensense
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef ZEPHYR_DRIVERS_SENSOR_ICM506XX_STREAM_H_
+#define ZEPHYR_DRIVERS_SENSOR_ICM506XX_STREAM_H_
+
+int icm506xx_stream_init(const struct device *dev);
+
+void icm506xx_stream_submit(const struct device *dev, struct rtio_iodev_sqe *iodev_sqe);
+
+#endif /* ZEPHYR_DRIVERS_SENSOR_ICM506XX_STREAM_H_ */

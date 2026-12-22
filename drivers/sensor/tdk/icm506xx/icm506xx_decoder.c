@@ -1,0 +1,554 @@
+/*
+ * Copyright (c) 2025 TDK Invensense
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/drivers/sensor_clock.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/check.h>
+
+#include "icm506xx.h"
+#include "icm506xx_decoder.h"
+
+#include <zephyr/logging/log.h>
+LOG_MODULE_REGISTER(ICM506XX_DECODER, LOG_LEVEL_DBG);
+
+#define DT_DRV_COMPAT invensense_icm506xx
+
+/* Hardware timestamp resolution: 16μs per tick (TMST_RESOL=1 in TMST_WOM_CONFIG).
+ * Each 20-byte FIFO packet contains a 16-bit hardware timestamp at this resolution.
+ * The signed int16_t delta handles 16-bit wraparound, valid for batch spans < 524ms.
+ */
+#define ICM506XX_HW_TS_NS_PER_TICK UINT32_C(16000) /* 16μs in ns */
+
+static int icm506xx_get_shift(enum sensor_channel channel, int accel_fs, int gyro_fs, int8_t *shift)
+{
+	switch (channel) {
+	case SENSOR_CHAN_ACCEL_XYZ:
+	case SENSOR_CHAN_ACCEL_X:
+	case SENSOR_CHAN_ACCEL_Y:
+	case SENSOR_CHAN_ACCEL_Z:
+		switch (accel_fs) {
+		case ICM506XX_DT_ACCEL_FS_32:
+			*shift = 9;
+			return 0;
+		case ICM506XX_DT_ACCEL_FS_16:
+			*shift = 8;
+			return 0;
+		case ICM506XX_DT_ACCEL_FS_8:
+			*shift = 7;
+			return 0;
+		case ICM506XX_DT_ACCEL_FS_4:
+			*shift = 6;
+			return 0;
+		case ICM506XX_DT_ACCEL_FS_2:
+			*shift = 5;
+			return 0;
+		default:
+			return -EINVAL;
+		}
+	case SENSOR_CHAN_GYRO_XYZ:
+	case SENSOR_CHAN_GYRO_X:
+	case SENSOR_CHAN_GYRO_Y:
+	case SENSOR_CHAN_GYRO_Z:
+		switch (gyro_fs) {
+		case ICM506XX_DT_GYRO_FS_4000:
+			*shift = 12;
+			return 0;
+		case ICM506XX_DT_GYRO_FS_2000:
+			*shift = 11;
+			return 0;
+		case ICM506XX_DT_GYRO_FS_1000:
+			*shift = 10;
+			return 0;
+		case ICM506XX_DT_GYRO_FS_500:
+			*shift = 9;
+			return 0;
+		case ICM506XX_DT_GYRO_FS_250:
+			*shift = 8;
+			return 0;
+		case ICM506XX_DT_GYRO_FS_125:
+			*shift = 7;
+			return 0;
+		case ICM506XX_DT_GYRO_FS_62_5:
+			*shift = 6;
+			return 0;
+		case ICM506XX_DT_GYRO_FS_31_25:
+			*shift = 5;
+			return 0;
+		case ICM506XX_DT_GYRO_FS_15_625:
+			*shift = 4;
+			return 0;
+		default:
+			return -EINVAL;
+		}
+	case SENSOR_CHAN_DIE_TEMP:
+		*shift = 9;
+		return 0;
+	default:
+		return -EINVAL;
+	}
+}
+
+int icm506xx_convert_raw_to_q31(struct icm506xx_encoded_data *edata, enum sensor_channel chan,
+				int32_t reading, q31_t *out)
+{
+	int32_t whole;
+	int32_t fraction;
+	int64_t intermediate;
+	int8_t shift;
+	int rc;
+
+	rc = icm506xx_get_shift(chan, edata->header.accel_fs, edata->header.gyro_fs, &shift);
+	if (rc != 0) {
+		return rc;
+	}
+
+	switch (chan) {
+	case SENSOR_CHAN_ACCEL_XYZ:
+	case SENSOR_CHAN_ACCEL_X:
+	case SENSOR_CHAN_ACCEL_Y:
+	case SENSOR_CHAN_ACCEL_Z:
+		icm506xx_accel_ms(edata->header.accel_fs, reading, false, &whole, &fraction);
+		break;
+	case SENSOR_CHAN_GYRO_XYZ:
+	case SENSOR_CHAN_GYRO_X:
+	case SENSOR_CHAN_GYRO_Y:
+	case SENSOR_CHAN_GYRO_Z:
+		icm506xx_gyro_rads(edata->header.gyro_fs, reading, false, &whole, &fraction);
+		break;
+	case SENSOR_CHAN_DIE_TEMP:
+		icm506xx_temp_c(reading, &whole, &fraction);
+		break;
+	default:
+		return -ENOTSUP;
+	}
+	intermediate = ((int64_t)whole * INT64_C(1000000) + fraction);
+	if (shift < 0) {
+		intermediate =
+			intermediate * ((int64_t)INT32_MAX + 1) * (1 << -shift) / INT64_C(1000000);
+	} else {
+		intermediate =
+			intermediate * ((int64_t)INT32_MAX + 1) / ((1 << shift) * INT64_C(1000000));
+	}
+	*out = CLAMP(intermediate, INT32_MIN, INT32_MAX);
+
+	return 0;
+}
+
+static int icm506xx_get_channel_position(enum sensor_channel chan)
+{
+	switch (chan) {
+	case SENSOR_CHAN_ACCEL_XYZ:
+	case SENSOR_CHAN_ACCEL_X:
+		return offsetof(struct icm506xx_encoded_payload, accel.x) / sizeof(int16_t);
+	case SENSOR_CHAN_ACCEL_Y:
+		return offsetof(struct icm506xx_encoded_payload, accel.y) / sizeof(int16_t);
+	case SENSOR_CHAN_ACCEL_Z:
+		return offsetof(struct icm506xx_encoded_payload, accel.z) / sizeof(int16_t);
+	case SENSOR_CHAN_GYRO_XYZ:
+	case SENSOR_CHAN_GYRO_X:
+		return offsetof(struct icm506xx_encoded_payload, gyro.x) / sizeof(int16_t);
+	case SENSOR_CHAN_GYRO_Y:
+		return offsetof(struct icm506xx_encoded_payload, gyro.y) / sizeof(int16_t);
+	case SENSOR_CHAN_GYRO_Z:
+		return offsetof(struct icm506xx_encoded_payload, gyro.z) / sizeof(int16_t);
+	case SENSOR_CHAN_DIE_TEMP:
+		return offsetof(struct icm506xx_encoded_payload, temp) / sizeof(int16_t);
+	default:
+		return 0;
+	}
+}
+
+static uint8_t icm506xx_encode_channel(enum sensor_channel chan)
+{
+	uint8_t encode_bmask = 0;
+
+	switch (chan) {
+	case SENSOR_CHAN_ACCEL_X:
+	case SENSOR_CHAN_ACCEL_Y:
+	case SENSOR_CHAN_ACCEL_Z:
+	case SENSOR_CHAN_GYRO_X:
+	case SENSOR_CHAN_GYRO_Y:
+	case SENSOR_CHAN_GYRO_Z:
+	case SENSOR_CHAN_DIE_TEMP:
+		encode_bmask = BIT(icm506xx_get_channel_position(chan));
+		break;
+	case SENSOR_CHAN_ACCEL_XYZ:
+		encode_bmask = BIT(icm506xx_get_channel_position(SENSOR_CHAN_ACCEL_X)) |
+			       BIT(icm506xx_get_channel_position(SENSOR_CHAN_ACCEL_Y)) |
+			       BIT(icm506xx_get_channel_position(SENSOR_CHAN_ACCEL_Z));
+		break;
+	case SENSOR_CHAN_GYRO_XYZ:
+		encode_bmask = BIT(icm506xx_get_channel_position(SENSOR_CHAN_GYRO_X)) |
+			       BIT(icm506xx_get_channel_position(SENSOR_CHAN_GYRO_Y)) |
+			       BIT(icm506xx_get_channel_position(SENSOR_CHAN_GYRO_Z));
+		break;
+	default:
+		break;
+	}
+
+	return encode_bmask;
+}
+
+int icm506xx_encode(const struct device *dev, const struct sensor_chan_spec *const channels,
+		    const size_t num_channels, uint8_t *buf)
+{
+	struct icm506xx_encoded_data *edata = (struct icm506xx_encoded_data *)buf;
+	const struct icm506xx_config *dev_config = dev->config;
+	uint64_t cycles;
+	int err;
+
+	edata->header.channels = 0;
+
+	for (size_t i = 0; i < num_channels; i++) {
+		edata->header.channels |= icm506xx_encode_channel(channels[i].chan_type);
+	}
+
+	err = sensor_clock_get_cycles(&cycles);
+	if (err != 0) {
+		return err;
+	}
+
+	edata->header.events = 0;
+	edata->header.accel_fs = dev_config->settings.accel.fs;
+	edata->header.gyro_fs = dev_config->settings.gyro.fs;
+	edata->header.timestamp = sensor_clock_cycles_to_ns(cycles);
+
+	return 0;
+}
+
+static int icm506xx_decoder_get_frame_count(const uint8_t *buffer,
+					    struct sensor_chan_spec chan_spec,
+					    uint16_t *frame_count)
+{
+	struct icm506xx_encoded_data *edata = (struct icm506xx_encoded_data *)buffer;
+
+	if (chan_spec.chan_idx != 0) {
+		return -ENOTSUP;
+	}
+
+	uint8_t channel_request = icm506xx_encode_channel(chan_spec.chan_type);
+
+	if ((edata->header.channels & channel_request) != channel_request) {
+		return -ENODATA;
+	}
+
+	uint8_t ev_raw = edata->header.events;
+	encoded_events_t *ev_status = (encoded_events_t *)&ev_raw;
+
+	if (ev_raw == 0 || ev_status->int1_status_drdy) {
+		switch (chan_spec.chan_type) {
+		case SENSOR_CHAN_ACCEL_X:
+		case SENSOR_CHAN_ACCEL_Y:
+		case SENSOR_CHAN_ACCEL_Z:
+		case SENSOR_CHAN_ACCEL_XYZ:
+		case SENSOR_CHAN_GYRO_X:
+		case SENSOR_CHAN_GYRO_Y:
+		case SENSOR_CHAN_GYRO_Z:
+		case SENSOR_CHAN_GYRO_XYZ:
+		case SENSOR_CHAN_DIE_TEMP:
+			*frame_count = 1;
+			return 0;
+		default:
+			return -ENOTSUP;
+		}
+	}
+
+	if (ev_status->int1_status_fifo_ths ||
+		ev_status->int1_status_fifo_full) {
+		switch (chan_spec.chan_type) {
+		case SENSOR_CHAN_ACCEL_XYZ:
+		case SENSOR_CHAN_GYRO_XYZ:
+		case SENSOR_CHAN_DIE_TEMP:
+			*frame_count = edata->header.fifo_count;
+			return 0;
+		/** We're skipping individual axis for fifo packets */
+		default:
+			return -ENOTSUP;
+		}
+	}
+
+	return -1;
+}
+
+static int icm506xx_decoder_get_size_info(struct sensor_chan_spec chan_spec, size_t *base_size,
+					  size_t *frame_size)
+{
+	switch (chan_spec.chan_type) {
+	case SENSOR_CHAN_ACCEL_XYZ:
+	case SENSOR_CHAN_GYRO_XYZ:
+		*base_size = sizeof(struct sensor_three_axis_data);
+		*frame_size = sizeof(struct sensor_three_axis_sample_data);
+		return 0;
+	case SENSOR_CHAN_ACCEL_X:
+	case SENSOR_CHAN_ACCEL_Y:
+	case SENSOR_CHAN_ACCEL_Z:
+	case SENSOR_CHAN_GYRO_X:
+	case SENSOR_CHAN_GYRO_Y:
+	case SENSOR_CHAN_GYRO_Z:
+	case SENSOR_CHAN_DIE_TEMP:
+		*base_size = sizeof(struct sensor_q31_data);
+		*frame_size = sizeof(struct sensor_q31_sample_data);
+		return 0;
+	default:
+		return -ENOTSUP;
+	}
+}
+
+static int icm506xx_one_shot_decode(const uint8_t *buffer, struct sensor_chan_spec chan_spec,
+				    uint32_t *fit, uint16_t max_count, void *data_out)
+{
+	struct icm506xx_encoded_data *edata = (struct icm506xx_encoded_data *)buffer;
+	uint8_t channel_request;
+	int err;
+
+	if (*fit != 0) {
+		return 0;
+	}
+
+	if (max_count == 0 || chan_spec.chan_idx != 0) {
+		return -EINVAL;
+	}
+
+	switch (chan_spec.chan_type) {
+	case SENSOR_CHAN_ACCEL_X:
+	case SENSOR_CHAN_ACCEL_Y:
+	case SENSOR_CHAN_ACCEL_Z:
+	case SENSOR_CHAN_GYRO_X:
+	case SENSOR_CHAN_GYRO_Y:
+	case SENSOR_CHAN_GYRO_Z:
+	case SENSOR_CHAN_DIE_TEMP: {
+		channel_request = icm506xx_encode_channel(chan_spec.chan_type);
+		if ((channel_request & edata->header.channels) != channel_request) {
+			return -ENODATA;
+		}
+
+		struct sensor_q31_data *out = data_out;
+
+		out->header.base_timestamp_ns = edata->header.timestamp;
+		out->header.reading_count = 1;
+
+		err = icm506xx_get_shift(chan_spec.chan_type, edata->header.accel_fs,
+					 edata->header.gyro_fs, &out->shift);
+		if (err != 0) {
+			return -EINVAL;
+		}
+
+		int16_t raw_val = (int16_t)sys_be16_to_cpu(
+				edata->payload.readings[icm506xx_get_channel_position(chan_spec.chan_type)]);
+
+		icm506xx_convert_raw_to_q31(edata, chan_spec.chan_type,	raw_val,
+									&out->readings[0].value);
+		*fit = 1;
+		return 1;
+	}
+	case SENSOR_CHAN_ACCEL_XYZ:
+	case SENSOR_CHAN_GYRO_XYZ: {
+		channel_request = icm506xx_encode_channel(chan_spec.chan_type);
+		if ((channel_request & edata->header.channels) != channel_request) {
+			return -ENODATA;
+		}
+
+		struct sensor_three_axis_data *out = data_out;
+		struct icm506xx_encoded_payload *payload = &edata->payload;
+
+		out->header.base_timestamp_ns = edata->header.timestamp;
+		out->header.reading_count = 1;
+
+		err = icm506xx_get_shift(chan_spec.chan_type, edata->header.accel_fs,
+					 edata->header.gyro_fs, &out->shift);
+		if (err != 0) {
+			return -EINVAL;
+		}
+
+		int16_t raw_x = (int16_t)sys_be16_to_cpu(
+				payload->readings[icm506xx_get_channel_position(chan_spec.chan_type - 3)]);
+		int16_t raw_y = (int16_t)sys_be16_to_cpu(
+				payload->readings[icm506xx_get_channel_position(chan_spec.chan_type - 2)]);
+		int16_t raw_z = (int16_t)sys_be16_to_cpu(
+				payload->readings[icm506xx_get_channel_position(chan_spec.chan_type - 1)]);
+
+		icm506xx_convert_raw_to_q31(edata, chan_spec.chan_type - 3, raw_x,
+									&out->readings[0].x);
+		icm506xx_convert_raw_to_q31(edata, chan_spec.chan_type - 2, raw_y,
+									&out->readings[0].y);
+		icm506xx_convert_raw_to_q31(edata, chan_spec.chan_type - 1, raw_z,
+									&out->readings[0].z);
+		*fit = 1;
+		return 1;
+	}
+	default:
+		return -EINVAL;
+	}
+}
+
+static q31_t icm506xx_fifo_read_temp_from_packet(const uint8_t *pkt)
+{
+	/* Byte 1 is 1-byte signed temperature (sensitivity = 2.07 LSB/degC, offset = 25 degC) */
+	int8_t raw_temp = (int8_t)pkt[1];
+
+	return ((int32_t)raw_temp * 2026233) + (((int32_t)raw_temp * 169) / 207) + (25 << 22);
+}
+
+static int icm506xx_fifo_read_imu_from_packet(const uint8_t *pkt, bool is_accel,
+					      uint8_t axis_offset, q31_t *out)
+{
+	fifo_header_t header = { .Byte = pkt[0] };
+
+	/* Check if this 8-byte FIFO frame actually contains the requested sensor type */
+	if (header.bits.invalid ||
+	    (is_accel && !header.bits.accel) ||
+	    (!is_accel && !header.bits.gyro)) {
+		return -ENODATA;
+	}
+
+	/* Bytes 2..3: X, Bytes 4..5: Y, Bytes 6..7: Z (Big-Endian) */
+	int offset = 2 + (axis_offset * 2);
+	int16_t raw_s16 = (int16_t)sys_get_be16(&pkt[offset]);
+
+	if (raw_s16 == INT16_MIN) {
+		return -ENODATA;
+	}
+
+	if (is_accel) {
+		*out = ((int32_t)raw_s16 * 40168) + (((int32_t)raw_s16 * 384) / 10000);
+	} else {
+		*out = ((int32_t)raw_s16 * 1117) + (((int32_t)raw_s16 * 1072) / 100000);
+	}
+
+	return 0;
+}
+
+
+static int icm506xx_fifo_decode(const uint8_t *buffer, struct sensor_chan_spec chan_spec,
+				uint32_t *fit, uint16_t max_count, void *data_out)
+{
+	const struct icm506xx_encoded_data *edata = (const struct icm506xx_encoded_data *)buffer;
+	const struct icm506xx_encoded_fifo_payload *frame_begin = edata->fifo_payload;
+	uint16_t total = edata->header.fifo_count;
+	int count = 0;
+
+	if (*fit >= total || chan_spec.chan_idx != 0) {
+		return 0;
+	}
+
+	while (count < max_count && (*fit < total)) {
+		const struct icm506xx_encoded_fifo_payload *fdata = &frame_begin[*fit];
+		fifo_header_t header = { .Byte = fdata->buf[0] };
+		int err = 0;
+
+		switch (chan_spec.chan_type) {
+		case SENSOR_CHAN_ACCEL_XYZ:
+		case SENSOR_CHAN_GYRO_XYZ: {
+			struct sensor_three_axis_data *out = data_out;
+			bool is_accel = (chan_spec.chan_type == SENSOR_CHAN_ACCEL_XYZ);
+
+			if (count == 0) {
+				icm506xx_get_shift(chan_spec.chan_type, edata->header.accel_fs,
+						   edata->header.gyro_fs, &out->shift);
+				out->header.base_timestamp_ns = edata->header.timestamp;
+			}
+
+			out->readings[count].timestamp_delta = 0;
+
+			err = icm506xx_fifo_read_imu_from_packet(fdata->buf, is_accel, 0,
+								 &out->readings[count].x);
+			err |= icm506xx_fifo_read_imu_from_packet(fdata->buf, is_accel, 1,
+								  &out->readings[count].y);
+			err |= icm506xx_fifo_read_imu_from_packet(fdata->buf, is_accel, 2,
+								  &out->readings[count].z);
+			break;
+		}
+		case SENSOR_CHAN_DIE_TEMP: {
+			struct sensor_q31_data *out = data_out;
+
+			if (header.bits.invalid || (int8_t)fdata->buf[1] == INT8_MIN) {
+				err = -ENODATA;
+				break;
+			}
+
+			if (count == 0) {
+				icm506xx_get_shift(chan_spec.chan_type, edata->header.accel_fs,
+						   edata->header.gyro_fs, &out->shift);
+				out->header.base_timestamp_ns = edata->header.timestamp;
+			}
+
+			out->readings[count].timestamp_delta = 0;
+			out->readings[count].temperature =
+				icm506xx_fifo_read_temp_from_packet(fdata->buf);
+			break;
+		}
+		default:
+			return 0;
+		}
+
+		*fit = *fit + 1;
+		if (err == 0) {
+			count++;
+		}
+	}
+
+	return count;
+}
+
+static int icm506xx_decoder_decode(const uint8_t *buffer, struct sensor_chan_spec chan_spec,
+				   uint32_t *fit, uint16_t max_count, void *data_out)
+{
+	struct icm506xx_encoded_data *edata = (struct icm506xx_encoded_data *)buffer;
+	uint8_t ev_raw = edata->header.events;
+	encoded_events_t ev_status = *(encoded_events_t *)&ev_raw;
+
+	if (ev_status.int1_status_fifo_ths ||
+		ev_status.int1_status_fifo_full) {
+		return icm506xx_fifo_decode(buffer, chan_spec, fit, max_count, data_out);
+	} else {
+		return icm506xx_one_shot_decode(buffer, chan_spec, fit, max_count, data_out);
+	}
+}
+
+static bool icm506xx_decoder_has_trigger(const uint8_t *buffer, enum sensor_trigger_type trigger)
+{
+	struct icm506xx_encoded_data *edata = (struct icm506xx_encoded_data *)buffer;
+	uint8_t ev_raw = edata->header.events;
+	encoded_events_t ev_status = *(encoded_events_t *)&ev_raw;
+
+	switch (trigger) {
+		case SENSOR_TRIG_DATA_READY:
+			return ev_status.int1_status_drdy;
+		case SENSOR_TRIG_FIFO_WATERMARK:
+			return ev_status.int1_status_fifo_ths;
+		case SENSOR_TRIG_FIFO_FULL:
+			return ev_status.int1_status_fifo_full;
+		case SENSOR_TRIG_MOTION:
+			return ev_status.apex_wom;
+		case SENSOR_TRIG_TAP:
+			return ev_status.apex_tap;
+		case SENSOR_TRIG_DOUBLE_TAP:
+			return ev_status.apex_double_tap;
+		case SENSOR_TRIG_TILT:
+			return ev_status.apex_tilt;
+		case SENSOR_TRIG_FREEFALL:
+			return ev_status.apex_freefall;
+	default:
+		break;
+	}
+
+	return false;
+}
+
+SENSOR_DECODER_API_DT_DEFINE() = {
+	.get_frame_count = icm506xx_decoder_get_frame_count,
+	.get_size_info = icm506xx_decoder_get_size_info,
+	.decode = icm506xx_decoder_decode,
+	.has_trigger = icm506xx_decoder_has_trigger,
+};
+
+int icm506xx_get_decoder(const struct device *dev, const struct sensor_decoder_api **decoder)
+{
+	ARG_UNUSED(dev);
+	*decoder = &SENSOR_DECODER_NAME();
+
+	return 0;
+}
